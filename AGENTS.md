@@ -28,3 +28,8 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+
+- All stock data access goes through `src/lib/stock-data.ts`; components and routes never hold or import data tables. Why: a live API can replace that one file.
+- Scoring, comparison and verdict rules are pure functions in `src/lib/analysis.ts`, covered by `src/test/analysis.test.ts`. Why: the rules are shown to users and must stay testable.

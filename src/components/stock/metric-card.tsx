@@ -1,0 +1,133 @@
+import { useRef, useState } from "react";
+import { ArrowDown, ArrowUp, Info, Minus } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { cn } from "@/lib/utils";
+import {
+  PLEDGE_RED_FLAG,
+  assessMetric,
+  holdingChange,
+  type Comparison,
+  type MetricDef,
+  type Tone,
+} from "@/lib/analysis";
+import type { MetricPoint, Stock } from "@/lib/stock-data";
+
+const TONE_TEXT: Record<Tone, string> = {
+  good: "text-positive",
+  bad: "text-negative",
+  neutral: "text-muted-foreground",
+};
+
+const TONE_EDGE: Record<Tone, string> = {
+  good: "border-l-positive",
+  bad: "border-l-negative",
+  neutral: "border-l-input",
+};
+
+const TONE_WORD: Record<Tone, string> = { good: "Better", bad: "Worse", neutral: "In line" };
+
+function ComparisonRow({ label, comparison, format }: { label: string; comparison: Comparison; format: (v: number) => string }) {
+  const Icon = comparison.direction === "up" ? ArrowUp : comparison.direction === "down" ? ArrowDown : Minus;
+  return (
+    <span className="flex items-center justify-between gap-2 text-xs">
+      <span className="min-w-0 truncate text-muted-foreground">
+        {label} <span className="font-mono">{format(comparison.benchmark)}</span>
+      </span>
+      <span className={cn("inline-flex shrink-0 items-center gap-0.5 font-medium", TONE_TEXT[comparison.tone])}>
+        <Icon className="size-3.5" aria-hidden />
+        {TONE_WORD[comparison.tone]}
+      </span>
+    </span>
+  );
+}
+
+function Change({ label, series }: { label: string; series: number[] }) {
+  const change = holdingChange(series);
+  const last = series[series.length - 1] ?? 0;
+  const Icon = change > 0 ? ArrowUp : change < 0 ? ArrowDown : Minus;
+  return (
+    <span className="inline-flex items-center gap-0.5">
+      {label} <span className="font-mono">{last.toFixed(1)}%</span>
+      <Icon className={cn("size-3", change > 0 ? "text-positive" : change < 0 ? "text-negative" : "")} aria-hidden />
+      <span className="font-mono">{Math.abs(change).toFixed(1)}</span>
+    </span>
+  );
+}
+
+export function MetricCard({ def, point, stock }: { def: MetricDef; point: MetricPoint; stock: Stock }) {
+  const assessment = assessMetric(def, point);
+  const [open, setOpen] = useState(false);
+  const hovering = useRef(false);
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          data-testid={`metric-${def.key}`}
+          data-tone={assessment.overall}
+          aria-label={`${def.label}: ${def.format(point.value)}. Show explanation`}
+          onPointerEnter={(e) => {
+            if (e.pointerType === "mouse") {
+              hovering.current = true;
+              setOpen(true);
+            }
+          }}
+          onPointerLeave={(e) => {
+            if (e.pointerType === "mouse") {
+              hovering.current = false;
+              setOpen(false);
+            }
+          }}
+          onClick={(e) => {
+            // With a mouse the card is already open from hover; don't let the click close it.
+            if (hovering.current) e.preventDefault();
+          }}
+          className={cn(
+            "flex h-full w-full flex-col gap-2 rounded-lg border border-l-4 bg-card p-3 text-left shadow-xs transition-shadow hover:shadow-md focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring",
+            TONE_EDGE[assessment.overall],
+          )}
+        >
+          <span className="flex items-center justify-between gap-2">
+            <span className="min-w-0 truncate text-xs font-medium text-muted-foreground">{def.label}</span>
+            <Info className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          </span>
+          <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+            <span className={cn("font-mono text-2xl font-semibold tracking-tight", assessment.overall === "neutral" ? "text-foreground" : TONE_TEXT[assessment.overall])}>
+              {def.format(point.value)}
+            </span>
+            {assessment.pledgeAlert ? (
+              <span className="rounded-full bg-negative-soft px-2 py-0.5 text-[11px] font-semibold text-negative">
+                Above {PLEDGE_RED_FLAG}%
+              </span>
+            ) : null}
+          </span>
+          {def.key === "instHolding" ? (
+            <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+              <Change label="FII" series={stock.holding.fii} />
+              <Change label="DII" series={stock.holding.dii} />
+              <span>pts over 4 qtrs</span>
+            </span>
+          ) : null}
+          <span className="mt-auto flex flex-col gap-1 border-t pt-2">
+            <ComparisonRow label="Sector" comparison={assessment.vsSector} format={def.format} />
+            <ComparisonRow label="5Y median" comparison={assessment.vsHistory} format={def.format} />
+          </span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        className="w-72 text-sm"
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        data-testid={`tip-${def.key}`}
+      >
+        <p className="font-semibold">{def.label}</p>
+        <p className="mt-1.5 leading-relaxed">{def.explain(point.value, stock)}</p>
+        {point.neutralReason ? <p className="mt-1.5 text-muted-foreground">{point.neutralReason}</p> : null}
+        <p className="mt-2 border-t pt-2 text-xs text-muted-foreground">
+          <span className="font-semibold text-foreground">Rule of thumb:</span> {def.ruleOfThumb}
+        </p>
+      </PopoverContent>
+    </Popover>
+  );
+}
