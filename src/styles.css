@@ -32,6 +32,15 @@
  */
 
 @theme inline {
+  --font-display: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --color-surface: var(--surface);
+  --color-panel: var(--panel);
+  --color-ink: var(--ink);
+  --color-ink-secondary: var(--ink-secondary);
+  --color-action: var(--action);
+  --color-action-foreground: var(--action-foreground);
+  --color-headline-from: var(--headline-from);
+  --color-headline-to: var(--headline-to);
   --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
   --color-positive: var(--positive);
@@ -104,6 +113,14 @@
   --border: oklch(0.915 0.008 95);
   --input: oklch(0.88 0.01 95);
   --ring: oklch(0.55 0.13 272);
+  --surface: oklch(1.000 0.000 89.9);
+  --panel: oklch(0.971 0.003 286.4);
+  --ink: oklch(0.232 0.004 286.1);
+  --ink-secondary: oklch(0.540 0.008 286.1);
+  --action: oklch(0.563 0.193 256.2);
+  --action-foreground: oklch(1.000 0.000 89.9);
+  --headline-from: oklch(0.278 0.068 248.5);
+  --headline-to: oklch(0.588 0.078 243.6);
   --positive: oklch(0.47 0.12 155);
   --positive-soft: oklch(0.955 0.04 155);
   --negative: oklch(0.52 0.19 27);
@@ -160,6 +177,14 @@
   --sidebar-accent-foreground: oklch(0.984 0.003 247.858);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.551 0.027 264.364);
+  --surface: oklch(1.000 0.000 89.9);
+  --panel: oklch(0.971 0.003 286.4);
+  --ink: oklch(0.232 0.004 286.1);
+  --ink-secondary: oklch(0.540 0.008 286.1);
+  --action: oklch(0.563 0.193 256.2);
+  --action-foreground: oklch(1.000 0.000 89.9);
+  --headline-from: oklch(0.278 0.068 248.5);
+  --headline-to: oklch(0.588 0.078 243.6);
   --positive: oklch(0.78 0.15 155);
   --positive-soft: oklch(0.3 0.06 155);
   --negative: oklch(0.75 0.16 27);

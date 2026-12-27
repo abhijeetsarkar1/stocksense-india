@@ -1,18 +1,16 @@
 import { useEffect } from "react";
 import { queryOptions, useSuspenseQuery } from "@tanstack/react-query";
 import { Link, createFileRoute, notFound, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
-import { Star } from "lucide-react";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { SamplePill } from "@/components/stock/badges";
 import { HealthTab } from "@/components/stock/health-tab";
 import { NewsTab } from "@/components/stock/news-tab";
 import { PageShell } from "@/components/stock/page-shell";
 import { PeersTab, type SortDir } from "@/components/stock/peers-tab";
 import { StockSearch } from "@/components/stock/stock-search";
+import { StockSummary } from "@/components/stock/stock-summary";
 import { useSavedStocks } from "@/hooks/use-saved-stocks";
-import { formatMarketCap, inr } from "@/lib/format";
 import { DEFAULT_TICKER, getStockBundle, listStocks, resolveTicker, type Ticker } from "@/lib/stock-data";
 import { cn } from "@/lib/utils";
 
@@ -177,49 +175,17 @@ function Index() {
         )}
       </div>
 
-      <section className="mt-5 rounded-xl border bg-card p-4 sm:p-5">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-md bg-primary px-2 py-0.5 font-mono text-sm font-semibold text-primary-foreground">
-                {stock.ticker}
-              </span>
-              <span className="text-xs text-muted-foreground">{stock.sector}</span>
-              <SamplePill />
-            </div>
-            <h1 className="mt-2 text-2xl font-bold tracking-tight">{stock.name}</h1>
-            {openedByOldSymbol ? (
-              <p className="mt-1 text-sm text-muted-foreground" data-testid="alias-note">
-                {openedByOldSymbol} opens {stock.ticker} in this app.
-              </p>
-            ) : null}
-            <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-2">
-              <div>
-                <dt className="text-xs text-muted-foreground">Sample price</dt>
-                <dd className="font-mono text-lg font-semibold">{inr(stock.price)}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-muted-foreground">Sample market cap</dt>
-                <dd className="font-mono text-lg font-semibold">{formatMarketCap(stock.marketCapCr)}</dd>
-              </div>
-            </dl>
-          </div>
-          <Button
-            variant={watched ? "secondary" : "outline"}
-            onClick={() => toggleWatch(ticker)}
-            aria-pressed={watched}
-            className="shrink-0"
-          >
-            <Star className={cn("size-4", watched && "fill-current")} aria-hidden />
-            {watched ? "In watchlist" : "Add to watchlist"}
-          </Button>
-        </div>
-      </section>
+      <StockSummary
+        stock={stock}
+        watched={watched}
+        onToggleWatch={() => toggleWatch(ticker)}
+        openedByOldSymbol={openedByOldSymbol}
+      />
 
       <Tabs
         value={tab}
         onValueChange={(value) => void navigate({ to: ".", search: (prev) => ({ ...prev, tab: value }) })}
-        className="mt-5"
+        className="mt-6"
       >
         <TabsList className="grid h-auto w-full grid-cols-3 sm:inline-flex sm:w-auto">
           {TABS.map((t) => (
