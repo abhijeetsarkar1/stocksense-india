@@ -1,4 +1,5 @@
 -- 1. Master cache table (enforces 10-stock FIFO sliding window)
+--
 create table if not exists public.cached_stocks (
   ticker text primary key,
   company_name text not null,
