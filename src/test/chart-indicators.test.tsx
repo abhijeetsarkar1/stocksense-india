@@ -22,9 +22,12 @@ import {
   isPeerInSameIndustry,
   isPeerRowPopulated,
   matchFilingToQuarterPeriod,
+  packCachedEnvelope,
   parseBrokerCallHeadline,
   parseScreenerStatementTable,
   resolveTicker,
+  selectFifoEvictions,
+  unpackCachedEnvelope,
   type HistoricalCandle,
 } from "@/lib/stock-data";
 import { analyzeFinancialStatements, summarizeBrokerCalls } from "@/lib/analysis";
@@ -551,5 +554,35 @@ describe("PriceChart UI controls", () => {
     expect(screen.getByText(/Price Action \(1D\)/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "5D" }));
     expect(screen.getByText(/Price Action \(5D\)/i)).toBeInTheDocument();
+  });
+});
+
+describe("Supabase 10-stock FIFO cache helpers", () => {
+  it("evicts only the oldest stocks beyond 10 under strict FIFO ordering", () => {
+    const rows = Array.from({ length: 12 }, (_, idx) => ({
+      ticker: `STK${idx + 1}`,
+      created_at: new Date(Date.UTC(2026, 11, idx + 1)).toISOString(),
+    }));
+    // STK1 and STK2 are the two oldest and must be evicted; STK3..STK12 remain
+    expect(selectFifoEvictions(rows, 10)).toEqual(["STK2", "STK1"]);
+    // 10 or fewer stocks triggers zero evictions
+    expect(selectFifoEvictions(rows.slice(0, 10), 10)).toEqual([]);
+  });
+
+  it("round-trips the v2 cached envelope with statements and broker metadata intact", async () => {
+    const bundle = await getStockBundle("RELIANCE");
+    const env = packCachedEnvelope({
+      metrics: bundle.stock.metrics,
+      industry: bundle.stock.industry,
+      holding: bundle.stock.holding,
+      statements: bundle.statements?.items,
+      sources: { fundamentals: "Screener.in + Yahoo Finance" },
+      brokers: bundle.brokers.items,
+    });
+    const unpacked = unpackCachedEnvelope(env);
+    expect(unpacked.isV2).toBe(true);
+    expect(unpacked.statements?.quarterly.periods.length).toBeGreaterThanOrEqual(8);
+    expect(Object.keys(unpacked.metrics).length).toBeGreaterThanOrEqual(12);
+    expect(unpacked.sources?.fundamentals).toBe("Screener.in + Yahoo Finance");
   });
 });

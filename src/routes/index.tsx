@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { queryOptions, useSuspenseQuery } from "@tanstack/react-query";
+import { queryOptions, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Link, createFileRoute, notFound, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
 import { z } from "zod";
 import { LoginScreen, ModePickerScreen, TradingComingSoonScreen } from "@/components/auth/auth-and-mode-gate";
@@ -126,13 +126,29 @@ function LoadError({ error, reset }: ErrorComponentProps) {
 function Index() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
+  const queryClient = useQueryClient();
   const ticker = resolveTicker(search.ticker ?? DEFAULT_TICKER) ?? DEFAULT_TICKER;
   const { data: bundle } = useSuspenseQuery(stockBundleQuery(ticker));
   const { stock } = bundle;
   const { ready, watchlist, lastTicker, toggleWatch, rememberTicker } = useSavedStocks();
 
-    const [persona, setPersona] = useState<InvestorPersona>("balanced");
-    const { user, loading: authLoading, mode } = useAuth();
+  const [persona, setPersona] = useState<InvestorPersona>("balanced");
+  const [refreshing, setRefreshing] = useState(false);
+  const { user, loading: authLoading, mode } = useAuth();
+
+  const handleRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      const fresh = await getStockBundle(ticker, {
+        userId: user?.id,
+        forceRefresh: true,
+      });
+      queryClient.setQueryData(["stock-bundle", ticker], fresh);
+    } finally {
+      setRefreshing(false);
+    }
+  };
   useEffect(() => {
     const saved = window.localStorage.getItem("stocksense-persona");
     if (saved === "prudent" || saved === "balanced" || saved === "aggressive") {
@@ -246,6 +262,8 @@ function Index() {
         onToggleWatch={() => toggleWatch(ticker)}
         openedByOldSymbol={openedByOldSymbol}
         fundamentalsMeta={bundle.fundamentals}
+        onRefresh={() => void handleRefresh()}
+        refreshing={refreshing}
       />
 
       <Tabs value={activeTab} onValueChange={handleTabChange} className="mt-6">

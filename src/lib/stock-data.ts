@@ -1274,12 +1274,148 @@ function buildFallbackBundle(rawTicker: string): StockBundle {
 }
 
 /* ------------------------------------------------------------------ */
-/* Server-side Live Waterfall + Supabase Per-User 10-Stock FIFO Cache  */
+/* Server-side Live Waterfall + Supabase 10-Stock FIFO Cache           */
 /* ------------------------------------------------------------------ */
 
+export const MAX_CACHED_STOCKS = 10;
+
+interface CachedFundamentalsEnvelope {
+  __v: 2;
+  metrics: Stock["metrics"];
+  industry?: string | undefined;
+  holding?: HoldingTrend | undefined;
+  statements?: FinancialStatements | undefined;
+  sources?:
+    | {
+        fundamentals?: string | undefined;
+        statements?: string | undefined;
+        peers?: string | undefined;
+        news?: string | undefined;
+        macro?: string | undefined;
+        brokers?: string | undefined;
+      }
+    | undefined;
+  brokerMeta?:
+    | Record<
+        string,
+        {
+          rationale?: string | undefined;
+          agencyType?: AgencyType | undefined;
+          creditGrade?: string | undefined;
+        }
+      >
+    | undefined;
+}
+
+export function packCachedEnvelope(params: {
+  metrics: Stock["metrics"];
+  industry?: string | undefined;
+  holding?: HoldingTrend | undefined;
+  statements?: FinancialStatements | undefined;
+  sources?: CachedFundamentalsEnvelope["sources"];
+  brokers?: BrokerCall[] | undefined;
+}): CachedFundamentalsEnvelope {
+  const brokerMeta: NonNullable<CachedFundamentalsEnvelope["brokerMeta"]> = {};
+  for (const b of params.brokers ?? []) {
+    brokerMeta[b.broker.toLowerCase()] = {
+      rationale: b.rationale,
+      agencyType: b.agencyType,
+      creditGrade: b.creditGrade,
+    };
+  }
+  return {
+    __v: 2,
+    metrics: params.metrics,
+    industry: params.industry,
+    holding: params.holding,
+    statements: params.statements,
+    sources: params.sources,
+    brokerMeta: Object.keys(brokerMeta).length ? brokerMeta : undefined,
+  };
+}
+
+export function unpackCachedEnvelope(raw: unknown): {
+  isV2: boolean;
+  metrics: Stock["metrics"];
+  industry?: string | undefined;
+  holding?: HoldingTrend | undefined;
+  statements?: FinancialStatements | undefined;
+  sources?: CachedFundamentalsEnvelope["sources"];
+  brokerMeta?: CachedFundamentalsEnvelope["brokerMeta"];
+} {
+  if (raw && typeof raw === "object" && (raw as { __v?: unknown }).__v === 2) {
+    const env = raw as CachedFundamentalsEnvelope;
+    return {
+      isV2: true,
+      metrics: env.metrics ?? {},
+      industry: env.industry,
+      holding: env.holding,
+      statements: env.statements,
+      sources: env.sources,
+      brokerMeta: env.brokerMeta,
+    };
+  }
+  return {
+    isV2: false,
+    metrics: (raw && typeof raw === "object" ? (raw as Stock["metrics"]) : {}) ?? {},
+  };
+}
+
+/**
+ * Given cached rows sorted or unsorted by `created_at`, returns the oldest tickers
+ * that must be evicted under strict FIFO so at most `maxSize` (default 10) remain.
+ */
+export function selectFifoEvictions(
+  rows: Array<{ ticker: string; created_at?: string | null }>,
+  maxSize = MAX_CACHED_STOCKS,
+): string[] {
+  if (rows.length <= maxSize) return [];
+  const sortedNewestFirst = [...rows].sort((a, b) => {
+    const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+    const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+    return tb - ta;
+  });
+  return sortedNewestFirst.slice(maxSize).map((r) => r.ticker);
+}
+
+let envLoadedFromDisk = false;
+
+function readServerEnvVar(name: string): string | undefined {
+  const workerEnv = (globalThis as Record<string, unknown>)["__STOCKSENSE_WORKER_ENV__"] as
+    | Record<string, unknown>
+    | undefined;
+  const fromWorker = typeof workerEnv?.[name] === "string" ? (workerEnv[name] as string) : undefined;
+  if (fromWorker) return fromWorker;
+
+  if (typeof process !== "undefined" && process.env?.[name]) {
+    return process.env[name];
+  }
+
+  // In local Node.js Vite dev, non-VITE_ keys in .env aren't always injected into process.env.
+  // Node 20.12+/22+ provides built-in process.loadEnvFile() without needing any fs import.
+  if (
+    !envLoadedFromDisk &&
+    typeof process !== "undefined" &&
+    typeof (process as { loadEnvFile?: () => void }).loadEnvFile === "function"
+  ) {
+    envLoadedFromDisk = true;
+    try {
+      (process as { loadEnvFile: () => void }).loadEnvFile();
+    } catch {
+      // No local .env file or running in edge runtime
+    }
+    if (process.env?.[name]) return process.env[name];
+  }
+
+  const metaEnv = (import.meta as unknown as { env?: Record<string, unknown> }).env;
+  const fromMeta = typeof metaEnv?.[name] === "string" ? (metaEnv[name] as string) : undefined;
+  return fromMeta;
+}
+
 function getServerSupabase() {
-  const url = process.env["VITE_SUPABASE_URL"];
-  const serviceKey = process.env["SUPABASE_SECRET_KEY"];
+  const url = readServerEnvVar("SUPABASE_URL") ?? readServerEnvVar("VITE_SUPABASE_URL");
+  const serviceKey =
+    readServerEnvVar("SUPABASE_SECRET_KEY") ?? readServerEnvVar("SUPABASE_SERVICE_ROLE_KEY");
   if (!url || !serviceKey) return null;
   return createClient(url, serviceKey, { auth: { persistSession: false } });
 }
@@ -3700,28 +3836,32 @@ export const fetchLiveStockBundleFn = createServerFn({ method: "POST" })
     const nowIso = new Date().toISOString();
     const db = getServerSupabase();
 
-    // 1. Check per-user Supabase cache first (<15ms) unless forceRefresh is clicked
+    // 1. Check Supabase 10-stock FIFO cache first (<25ms) — zero upstream API calls on cache hit!
+    // Only bypasses cache when the user explicitly clicks Refresh (`forceRefresh: true`).
     let cachedRow: Record<string, unknown> | null = null;
-    if (db && data.userId) {
+    if (db) {
       try {
-        const { data: row } = await db
+        const { data: row, error: readErr } = await db
           .from("cached_stocks")
           .select("*")
-          .eq("user_id", data.userId)
           .eq("ticker", resolved)
           .maybeSingle();
 
+        if (readErr) {
+          console.warn("[StockSense Supabase Cache] read failed:", readErr.message);
+        }
+
         if (row) {
           cachedRow = row;
-          const ageMs = Date.now() - new Date(String(row.checked_at)).getTime();
-          const isFresh = ageMs < 15 * 60 * 1000; // 15-minute TTL
-          const cachedMetrics = (row.fundamentals_json as Stock["metrics"]) ?? {};
-          const hasRichMetrics = Object.keys(cachedMetrics).length >= 12;
-          if (isFresh && hasRichMetrics && !data.forceRefresh) {
+          const unpacked = unpackCachedEnvelope(row.fundamentals_json);
+          const hasRichMetrics = Object.keys(unpacked.metrics).length >= 12;
+          const hasCompleteCache = unpacked.isV2 && Boolean(unpacked.statements) && hasRichMetrics;
+
+          if (hasCompleteCache && !data.forceRefresh) {
             const [{ data: cachedNews }, { data: cachedPeers }, { data: cachedBrokers }] = await Promise.all([
-              db.from("cached_news").select("*").eq("user_id", data.userId).eq("ticker", resolved),
-              db.from("cached_peers").select("*").eq("user_id", data.userId).eq("ticker", resolved),
-              db.from("cached_broker_calls").select("*").eq("user_id", data.userId).eq("ticker", resolved),
+              db.from("cached_news").select("*").eq("ticker", resolved),
+              db.from("cached_peers").select("*").eq("ticker", resolved),
+              db.from("cached_broker_calls").select("*").eq("ticker", resolved),
             ]);
 
             const fallback = buildFallbackBundle(resolved);
@@ -3729,15 +3869,17 @@ export const fetchLiveStockBundleFn = createServerFn({ method: "POST" })
               ticker: resolved,
               name: String(row.company_name),
               sector: String(row.sector),
+              industry: unpacked.industry ?? getIndustryForTicker(resolved)?.label,
               isBank: Boolean(row.is_bank),
               aliases: fallback.stock.aliases,
               price: Number(row.price),
               marketCapCr: Number(row.market_cap_cr),
-              metrics: (row.fundamentals_json as Stock["metrics"]) ?? fallback.stock.metrics,
-              holding: fallback.stock.holding,
-              history: Array.isArray(row.history_json) && row.history_json.length
-                ? (row.history_json as HistoricalCandle[])
-                : fallback.stock.history,
+              metrics: unpacked.metrics,
+              holding: unpacked.holding ?? fallback.stock.holding,
+              history:
+                Array.isArray(row.history_json) && row.history_json.length
+                  ? (row.history_json as HistoricalCandle[])
+                  : fallback.stock.history,
               isLive: true,
             };
 
@@ -3765,149 +3907,92 @@ export const fetchLiveStockBundleFn = createServerFn({ method: "POST" })
                 url: n.url ? String(n.url) : undefined,
               }));
 
-            const peerRows: PeerRow[] = (cachedPeers ?? []).map((p) => ({
-              ticker: String(p.peer_ticker),
-              name: String(p.peer_name),
-              ...(p.metrics_json as Omit<PeerRow, "ticker" | "name">),
-            }));
+            const peerRows: PeerRow[] = (cachedPeers ?? [])
+              .map((p) =>
+                finalizePeerRow({
+                  ticker: String(p.peer_ticker),
+                  name: String(p.peer_name),
+                  ...(p.metrics_json as Omit<PeerRow, "ticker" | "name">),
+                }),
+              )
+              .filter((p) => isPeerInSameIndustry(resolved, p.ticker, { source: "cache" }) && isPeerRowPopulated(p));
 
-            const brokerCalls: BrokerCall[] = (cachedBrokers ?? []).map((b) => ({
-              broker: String(b.broker),
-              rating: (b.rating as Rating) ?? "Hold",
-              target: Number(b.target_price),
-              date: String(b.call_date),
-              url: b.url ? String(b.url) : undefined,
-            }));
+            const brokerCalls: BrokerCall[] = (cachedBrokers ?? []).map((b) => {
+              const name = String(b.broker);
+              const meta = unpacked.brokerMeta?.[name.toLowerCase()];
+              const target = Number(b.target_price);
+              const rating = (b.rating as Rating) ?? "Hold";
+              const upside = stock.price > 0 && target > 0 ? ((target - stock.price) / stock.price) * 100 : null;
+              return {
+                broker: name,
+                rating,
+                target,
+                date: String(b.call_date),
+                url: b.url ? String(b.url) : undefined,
+                agencyType: meta?.agencyType ?? (target <= 0 ? "credit-rating" : "brokerage"),
+                creditGrade: meta?.creditGrade,
+                rationale:
+                  meta?.rationale ??
+                  (upside !== null
+                    ? `${name} assigns a ${rating} stance with a ₹${target.toLocaleString("en-IN")} target (${upside >= 0 ? "+" : ""}${upside.toFixed(1)}% vs. current price).`
+                    : `${name} rating update based on balance-sheet quality and earnings outlook.`),
+              };
+            });
 
             const asOf = String(row.data_as_of);
             const checkedAt = String(row.checked_at);
-
-            // Filter out any previously cached cross-industry or hollow peers, and check symmetry
-            const validCachedPeers = peerRows
-              .map(finalizePeerRow)
-              .filter((p) => isPeerInSameIndustry(resolved, p.ticker, { source: "cache" }) && isPeerRowPopulated(p));
-            const expectedClusterCount = getClusterPeerTickers(resolved).length;
-            const needsPeerRepair =
-              validCachedPeers.length !== peerRows.length ||
-              validCachedPeers.length === 0 ||
-              (expectedClusterCount > 0 && validCachedPeers.length < expectedClusterCount);
-
-            let resolvedPeers = validCachedPeers;
-            let peerSource = "Peer benchmark set";
-            if (needsPeerRepair) {
-              const livePeers = await fetchLivePeers(resolved);
-              if (livePeers?.items.length) {
-                resolvedPeers = livePeers.items;
-                peerSource = livePeers.source;
-                if (livePeers.industry) stock.industry = livePeers.industry;
-                try {
-                  await db.from("cached_peers").delete().eq("user_id", data.userId).eq("ticker", resolved);
-                  await db.from("cached_peers").insert(
-                    resolvedPeers.map((p) => ({
-                      user_id: data.userId,
-                      ticker: resolved,
-                      peer_ticker: p.ticker,
-                      peer_name: p.name,
-                      metrics_json: p,
-                      data_as_of: asOf,
-                      checked_at: checkedAt,
-                    })),
-                  );
-                } catch {
-                  // Non-blocking
-                }
-              }
-            }
-            if (!stock.industry) {
-              stock.industry = getIndustryForTicker(resolved)?.label;
-            }
-
-            let resolvedBrokers = brokerCalls;
-            let brokerSource = "Brokerages & Rating Agencies";
-            const [cachedScreener, cachedYahoo] = await Promise.all([
-              fetchScreenerCompanyData(resolved, 4500, { includeDocuments: true }),
-              !resolvedBrokers.length
-                ? fetchYahooAnalystAndEarnings(resolved, stock.price, asOf)
-                : Promise.resolve({ calls: [] as BrokerCall[], quarterlyEstimate: null }),
-            ]);
-
-            if (!resolvedBrokers.length) {
-              const liveRssCalls = await fetchLiveBrokerCallsRss(stock.name, resolved, stock.price);
-              const yahooCalls = cachedYahoo.calls;
-              const combined = [...liveRssCalls, ...(cachedScreener?.creditRatings ?? []), ...yahooCalls];
-              resolvedBrokers =
-                combined.length >= 2
-                  ? combined
-                  : [...combined, ...buildFundamentalAnalystViews(stock, asOf)].slice(0, 6);
-              brokerSource = liveRssCalls.length
-                ? "Brokerages & Rating Agencies (Live RSS)"
-                : yahooCalls.length
-                  ? "Street Analyst Consensus"
-                  : "Fundamental & Credit Valuation Desk";
-            } else {
-              // Ensure cached broker calls always carry beginner-friendly 1-2 line rationales
-              resolvedBrokers = resolvedBrokers.map((b) => {
-                if (b.rationale) return b;
-                const upside = stock.price > 0 && b.target > 0 ? ((b.target - stock.price) / stock.price) * 100 : null;
-                return {
-                  ...b,
-                  agencyType: b.target <= 0 ? "credit-rating" : "brokerage",
-                  rationale:
-                    upside !== null
-                      ? `${b.broker} assigns a ${b.rating} stance with a ₹${b.target.toLocaleString("en-IN")} target (${upside >= 0 ? "+" : ""}${upside.toFixed(1)}% vs. current price).`
-                      : `${b.broker} rating update based on balance-sheet quality and earnings outlook.`,
-                };
-              });
-            }
-
-            const baseStmts = cachedScreener?.statements ?? buildFallbackStatements(stock);
-            const cachedStatements: FinancialStatements = {
-              ...baseStmts,
-              upcomingExpectation: buildUpcomingQuarterExpectation(
-                baseStmts.quarterly,
-                stock,
-                cachedYahoo.quarterlyEstimate,
-              ),
-            };
+            const cachedStatements = unpacked.statements!;
+            const src = unpacked.sources;
 
             return {
               stock,
               asOf,
-              fundamentals: { source: "Screener.in + Yahoo Finance (Cached)", asOf, checkedAt, syncStatus: "updated" },
-              statements: {
-                source: baseStmts.isLive ? "Screener.in Financial Statements" : "Estimated from key financials",
+              fundamentals: {
+                source: src?.fundamentals ? `${src.fundamentals} · Supabase Cache` : "Supabase Cache (10-Stock FIFO)",
                 asOf,
                 checkedAt,
+                syncStatus: "updated",
+              },
+              statements: {
+                source: src?.statements ? `${src.statements} · Cached` : "Financial Statements (Cached)",
+                asOf,
+                checkedAt,
+                syncStatus: "updated",
                 items: cachedStatements,
               },
               peers: {
-                source: peerSource,
+                source: src?.peers ? `${src.peers} · Cached` : "Industry Peers (Cached)",
                 asOf,
                 checkedAt,
-                items: resolvedPeers.length ? [finalizePeerRow(toPeerRow(stock)), ...resolvedPeers] : fallback.peers.items,
+                syncStatus: "updated",
+                items: peerRows.length ? [finalizePeerRow(toPeerRow(stock)), ...peerRows] : fallback.peers.items,
               },
               news: {
-                source: "Google News India RSS",
+                source: src?.news ? `${src.news} · Cached` : "Google News India RSS (Cached)",
                 asOf,
                 checkedAt,
+                syncStatus: "updated",
                 items: companyNews.length ? companyNews : fallback.news.items,
               },
               macro: {
-                source: "Sector & Policy RSS",
+                source: src?.macro ? `${src.macro} · Cached` : "Sector & Policy Digest (Cached)",
                 asOf,
                 checkedAt,
+                syncStatus: "updated",
                 items: macroNews.length ? macroNews : fallback.macro.items,
               },
               brokers: {
-                source: brokerSource,
+                source: src?.brokers ? `${src.brokers} · Cached` : "Brokerages & Rating Agencies (Cached)",
                 asOf,
                 checkedAt,
-                items: resolvedBrokers,
+                syncStatus: "updated",
+                items: brokerCalls.length ? brokerCalls : fallback.brokers.items,
               },
             };
           }
         }
-      } catch {
+      } catch (err) {
+        console.warn("[StockSense Supabase Cache] read exception:", err instanceof Error ? err.message : err);
         // Proceed to live waterfall if Supabase read fails
       }
     }
@@ -4065,97 +4150,6 @@ export const fetchLiveStockBundleFn = createServerFn({ method: "POST" })
           ? "Institutional consensus"
           : "Fundamental & Credit Valuation Desk";
 
-    // 3. Persist into Supabase per-user 10-stock FIFO tables
-    if (db && data.userId) {
-      try {
-        await db.from("cached_stocks").upsert(
-          {
-            user_id: data.userId,
-            ticker: resolved,
-            company_name: liveStock.name,
-            sector: liveStock.sector,
-            is_bank: liveStock.isBank,
-            price: liveStock.price,
-            market_cap_cr: liveStock.marketCapCr,
-            fundamentals_json: liveStock.metrics,
-            history_json: (liveStock.history ?? []).slice(-520),
-            data_as_of: dataAsOf,
-            checked_at: nowIso,
-          },
-          { onConflict: "user_id,ticker" },
-        );
-
-        await Promise.all([
-          db.from("cached_news").delete().eq("user_id", data.userId).eq("ticker", resolved),
-          db.from("cached_peers").delete().eq("user_id", data.userId).eq("ticker", resolved),
-          db.from("cached_broker_calls").delete().eq("user_id", data.userId).eq("ticker", resolved),
-        ]);
-
-        const newsInserts = [
-          ...newsItems.map((n) => ({
-            user_id: data.userId,
-            ticker: resolved,
-            ring_type: "company",
-            category: "Company",
-            headline: n.headline,
-            summary: n.summary,
-            url: n.url || `https://www.nseindia.com/get-quotes/equity?symbol=${encodeURIComponent(resolved)}`,
-            outlet: n.outlet,
-            sentiment: n.sentiment,
-            published_at: n.date,
-            data_as_of: dataAsOf,
-            checked_at: nowIso,
-          })),
-          ...macroItems.map((mc) => ({
-            user_id: data.userId,
-            ticker: resolved,
-            ring_type: "macro",
-            category: mc.category,
-            headline: mc.headline,
-            summary: mc.summary,
-            url: mc.url || "https://www.rbi.org.in/",
-            outlet: "Sector & Policy Desk",
-            sentiment: mc.sentiment,
-            published_at: mc.date,
-            data_as_of: dataAsOf,
-            checked_at: nowIso,
-          })),
-        ];
-
-        const peerInserts = peerItems
-          .filter((p) => p.ticker !== resolved)
-          .map((p) => ({
-            user_id: data.userId,
-            ticker: resolved,
-            peer_ticker: p.ticker,
-            peer_name: p.name,
-            metrics_json: p,
-            data_as_of: dataAsOf,
-            checked_at: nowIso,
-          }));
-
-        const brokerInserts = brokerItems.map((b) => ({
-          user_id: data.userId,
-          ticker: resolved,
-          broker: b.broker,
-          rating: b.rating,
-          target_price: b.target,
-          url: b.url || `https://www.google.com/search?q=${encodeURIComponent(`${b.broker} ${resolved} target price`)}`,
-          call_date: b.date,
-          data_as_of: dataAsOf,
-          checked_at: nowIso,
-        }));
-
-        await Promise.all([
-          newsInserts.length ? db.from("cached_news").insert(newsInserts) : Promise.resolve(),
-          peerInserts.length ? db.from("cached_peers").insert(peerInserts) : Promise.resolve(),
-          brokerInserts.length ? db.from("cached_broker_calls").insert(brokerInserts) : Promise.resolve(),
-        ]);
-      } catch {
-        // Non-blocking: UI still renders live data even if DB write fails
-      }
-    }
-
     const fallbackStmts = buildFallbackStatements(liveStock);
     const liveStmtsRaw = screenerData?.statements;
     const mergedStatements: FinancialStatements = liveStmtsRaw
@@ -4184,6 +4178,132 @@ export const fetchLiveStockBundleFn = createServerFn({ method: "POST" })
           ),
         };
 
+    const statementsSource = mergedStatements.isLive
+      ? "Screener.in Financial Statements"
+      : "Estimated from key financials";
+
+    // 3. Persist complete bundle into Supabase 10-stock FIFO cache (no user_id column in current schema)
+    if (db) {
+      try {
+        const envelope = packCachedEnvelope({
+          metrics: liveStock.metrics,
+          industry: liveStock.industry,
+          holding: liveStock.holding,
+          statements: mergedStatements,
+          sources: {
+            fundamentals: fundamentalsSource,
+            statements: statementsSource,
+            peers: peerSource,
+            news: "Google News India RSS",
+            macro: "Sector & Policy digest",
+            brokers: brokerSource,
+          },
+          brokers: brokerItems,
+        });
+
+        const { error: stockUpsertErr } = await db.from("cached_stocks").upsert(
+          {
+            ticker: resolved,
+            company_name: liveStock.name,
+            sector: liveStock.sector,
+            is_bank: liveStock.isBank,
+            price: liveStock.price,
+            market_cap_cr: liveStock.marketCapCr,
+            fundamentals_json: envelope,
+            history_json: (liveStock.history ?? []).slice(-520),
+            data_as_of: dataAsOf,
+            checked_at: nowIso,
+          },
+          { onConflict: "ticker" },
+        );
+
+        if (stockUpsertErr) {
+          console.warn("[StockSense Supabase Cache] cached_stocks upsert failed:", stockUpsertErr.message);
+        } else {
+          await Promise.all([
+            db.from("cached_news").delete().eq("ticker", resolved),
+            db.from("cached_peers").delete().eq("ticker", resolved),
+            db.from("cached_broker_calls").delete().eq("ticker", resolved),
+          ]);
+
+          const newsInserts = [
+            ...newsItems.map((n) => ({
+              ticker: resolved,
+              ring_type: "company",
+              category: "Company",
+              headline: n.headline,
+              summary: n.summary,
+              url: n.url || `https://www.nseindia.com/get-quotes/equity?symbol=${encodeURIComponent(resolved)}`,
+              outlet: n.outlet,
+              sentiment: n.sentiment,
+              published_at: n.date,
+              data_as_of: dataAsOf,
+              checked_at: nowIso,
+            })),
+            ...macroItems.map((mc) => ({
+              ticker: resolved,
+              ring_type: "macro",
+              category: mc.category,
+              headline: mc.headline,
+              summary: mc.summary,
+              url: mc.url || "https://www.rbi.org.in/",
+              outlet: "Sector & Policy Desk",
+              sentiment: mc.sentiment,
+              published_at: mc.date,
+              data_as_of: dataAsOf,
+              checked_at: nowIso,
+            })),
+          ];
+
+          const peerInserts = peerItems
+            .filter((p) => p.ticker !== resolved)
+            .map((p) => ({
+              ticker: resolved,
+              peer_ticker: p.ticker,
+              peer_name: p.name,
+              metrics_json: p,
+              data_as_of: dataAsOf,
+              checked_at: nowIso,
+            }));
+
+          const brokerInserts = brokerItems.map((b) => ({
+            ticker: resolved,
+            broker: b.broker,
+            rating: b.rating,
+            target_price: b.target,
+            url: b.url || `https://www.google.com/search?q=${encodeURIComponent(`${b.broker} ${resolved} target price`)}`,
+            call_date: b.date,
+            data_as_of: dataAsOf,
+            checked_at: nowIso,
+          }));
+
+          const [newsRes, peerRes, brokerRes] = await Promise.all([
+            newsInserts.length ? db.from("cached_news").insert(newsInserts) : Promise.resolve({ error: null }),
+            peerInserts.length ? db.from("cached_peers").insert(peerInserts) : Promise.resolve({ error: null }),
+            brokerInserts.length ? db.from("cached_broker_calls").insert(brokerInserts) : Promise.resolve({ error: null }),
+          ]);
+          if (newsRes.error) console.warn("[StockSense Supabase Cache] cached_news insert failed:", newsRes.error.message);
+          if (peerRes.error) console.warn("[StockSense Supabase Cache] cached_peers insert failed:", peerRes.error.message);
+          if (brokerRes.error) console.warn("[StockSense Supabase Cache] cached_broker_calls insert failed:", brokerRes.error.message);
+
+          // App-level 10-stock FIFO enforcement (complements Postgres trigger trg_enforce_fifo_stock_cache)
+          const { data: allCached } = await db
+            .from("cached_stocks")
+            .select("ticker, created_at")
+            .order("created_at", { ascending: false });
+          if (allCached && allCached.length > MAX_CACHED_STOCKS) {
+            const evictTickers = selectFifoEvictions(allCached, MAX_CACHED_STOCKS);
+            if (evictTickers.length) {
+              await db.from("cached_stocks").delete().in("ticker", evictTickers);
+            }
+          }
+        }
+      } catch (err) {
+        console.warn("[StockSense Supabase Cache] write exception:", err instanceof Error ? err.message : err);
+        // Non-blocking: UI still renders live data even if DB write fails
+      }
+    }
+
     return {
       stock: liveStock,
       asOf: dataAsOf,
@@ -4194,7 +4314,7 @@ export const fetchLiveStockBundleFn = createServerFn({ method: "POST" })
         syncStatus,
       },
       statements: {
-        source: mergedStatements.isLive ? "Screener.in Financial Statements" : "Estimated from key financials",
+        source: statementsSource,
         asOf: dataAsOf,
         checkedAt: nowIso,
         syncStatus,
