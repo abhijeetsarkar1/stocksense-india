@@ -1,4 +1,5 @@
-import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { PEER_VERDICT_RULE, bestInColumn, peerColumns, peerVerdict } from "@/lib/analysis";
@@ -7,18 +8,32 @@ import { SectionHeader } from "./badges";
 
 export type SortDir = "asc" | "desc";
 
+const PAGE_SIZE = 6;
+
 interface Props {
   bundle: StockBundle;
   sortKey: string;
   sortDir: SortDir;
   onSort: (key: string, dir: SortDir) => void;
+  onSelectStock?: (ticker: string) => void;
 }
 
-export function PeersTab({ bundle, sortKey, sortDir, onSort }: Props) {
+export function PeersTab({ bundle, sortKey, sortDir, onSort, onSelectStock }: Props) {
   const { stock, peers } = bundle;
+  const [page, setPage] = useState(1);
+  const [showAll, setShowAll] = useState(false);
+
+  useEffect(() => {
+    setPage(1);
+  }, [stock.ticker, sortKey, sortDir]);
+
   const columns = peerColumns(stock.isBank);
   const activeColumn = columns.find((c) => c.key === sortKey);
-  const activeKey: PeerMetricKey | "ticker" = activeColumn ? activeColumn.key : sortKey === "ticker" ? "ticker" : "marketCapCr";
+  const activeKey: PeerMetricKey | "ticker" = activeColumn
+    ? activeColumn.key
+    : sortKey === "ticker"
+      ? "ticker"
+      : "marketCapCr";
 
   const rows = [...peers.items].sort((a, b) => {
     const sign = sortDir === "asc" ? 1 : -1;
@@ -29,6 +44,12 @@ export function PeersTab({ bundle, sortKey, sortDir, onSort }: Props) {
     if (bv === null) return -1;
     return sign * (av - bv);
   });
+
+  const totalRows = rows.length;
+  const totalPages = Math.max(1, Math.ceil(totalRows / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const startIdx = (safePage - 1) * PAGE_SIZE;
+  const visibleRows = showAll || totalRows <= PAGE_SIZE ? rows : rows.slice(startIdx, startIdx + PAGE_SIZE);
 
   const header = (key: string, label: string, alignRight: boolean) => {
     const active = activeKey === key;
@@ -41,7 +62,9 @@ export function PeersTab({ bundle, sortKey, sortDir, onSort }: Props) {
       >
         <button
           type="button"
-          onClick={() => onSort(key, active ? (sortDir === "asc" ? "desc" : "asc") : key === "ticker" ? "asc" : "desc")}
+          onClick={() =>
+            onSort(key, active ? (sortDir === "asc" ? "desc" : "asc") : key === "ticker" ? "asc" : "desc")
+          }
           className={cn(
             "inline-flex items-center gap-1 rounded-sm font-medium hover:text-foreground focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring",
             active && "text-foreground",
@@ -54,11 +77,13 @@ export function PeersTab({ bundle, sortKey, sortDir, onSort }: Props) {
     );
   };
 
+  const industryLabel = stock.industry ?? stock.sector;
+
   return (
     <section>
       <SectionHeader
         title={`${stock.ticker} against its peers`}
-        description="Tap a column heading to sort. Highlighted cells are the best value in that column."
+        description={`Industry: ${industryLabel}. Tap a column heading to sort or click a peer to open it. Highlighted cells are the best value across all ${totalRows} companies.`}
         meta={peers}
       />
       <div className="rounded-xl border bg-card">
@@ -70,18 +95,35 @@ export function PeersTab({ bundle, sortKey, sortDir, onSort }: Props) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.map((row) => {
+            {visibleRows.map((row) => {
               const isSelf = row.ticker === stock.ticker;
               return (
                 <TableRow key={row.ticker} className={cn(isSelf && "bg-accent/60 hover:bg-accent/60")}>
                   <TableCell className="whitespace-nowrap">
-                    <span className="font-mono text-sm font-semibold">{row.ticker}</span>
-                    {isSelf ? (
-                      <span className="ml-2 rounded-full bg-primary px-2 py-0.5 text-[11px] font-semibold text-primary-foreground">
-                        This stock
-                      </span>
-                    ) : null}
-                    <span className="block text-xs text-muted-foreground">{row.name}</span>
+                    {!isSelf && onSelectStock ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectStock(row.ticker)}
+                        className="group text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <span className="font-mono text-sm font-semibold text-primary group-hover:underline">
+                          {row.ticker}
+                        </span>
+                        <span className="block text-xs text-muted-foreground group-hover:text-foreground">
+                          {row.name}
+                        </span>
+                      </button>
+                    ) : (
+                      <>
+                        <span className="font-mono text-sm font-semibold">{row.ticker}</span>
+                        {isSelf ? (
+                          <span className="ml-2 rounded-full bg-primary px-2 py-0.5 text-[11px] font-semibold text-primary-foreground">
+                            This stock
+                          </span>
+                        ) : null}
+                        <span className="block text-xs text-muted-foreground">{row.name}</span>
+                      </>
+                    )}
                   </TableCell>
                   {columns.map((c) => {
                     const value = row[c.key];
@@ -93,7 +135,9 @@ export function PeersTab({ bundle, sortKey, sortDir, onSort }: Props) {
                         ) : (
                           <span
                             data-best={best ? "true" : undefined}
-                            className={cn(best && "rounded-md bg-positive-soft px-1.5 py-0.5 font-semibold text-positive")}
+                            className={cn(
+                              best && "rounded-md bg-positive-soft px-1.5 py-0.5 font-semibold text-positive",
+                            )}
                           >
                             {c.format(value)}
                           </span>
@@ -106,6 +150,52 @@ export function PeersTab({ bundle, sortKey, sortDir, onSort }: Props) {
             })}
           </TableBody>
         </Table>
+
+        {totalRows > PAGE_SIZE ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5 text-xs text-muted-foreground">
+            <span>
+              {showAll
+                ? `Showing all ${totalRows} companies`
+                : `Showing ${startIdx + 1}–${Math.min(startIdx + PAGE_SIZE, totalRows)} of ${totalRows} companies`}
+            </span>
+
+            <div className="flex items-center gap-2">
+              {!showAll ? (
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    className="inline-flex items-center gap-0.5 rounded-md border bg-background px-2 py-1 font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-40"
+                  >
+                    <ChevronLeft className="size-3.5" aria-hidden />
+                    Prev
+                  </button>
+                  <span className="px-2 font-mono text-[11px] tabular-nums">
+                    {safePage} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    className="inline-flex items-center gap-0.5 rounded-md border bg-background px-2 py-1 font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-40"
+                  >
+                    Next
+                    <ChevronRight className="size-3.5" aria-hidden />
+                  </button>
+                </div>
+              ) : null}
+
+              <button
+                type="button"
+                onClick={() => setShowAll((v) => !v)}
+                className="rounded-md border bg-background px-2.5 py-1 font-medium text-primary transition-colors hover:bg-accent"
+              >
+                {showAll ? "Paginate" : `Show all (${totalRows})`}
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       <div className="mt-4 rounded-xl border bg-card p-4">

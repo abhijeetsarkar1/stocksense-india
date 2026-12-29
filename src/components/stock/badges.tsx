@@ -1,4 +1,4 @@
-import { CalendarDays, Database } from "lucide-react";
+import { CalendarDays, CheckCircle2, Clock, Database } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatDate } from "@/lib/format";
 import type { Sentiment, SourceMeta } from "@/lib/stock-data";
@@ -16,18 +16,46 @@ export function SamplePill({ className }: { className?: string }) {
   );
 }
 
-/** Shown on every section: where the numbers come from and how fresh they are. */
+export function LivePill({ exchange = "NSE/BSE" }: { exchange?: string }) {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-positive/30 bg-positive-soft px-2.5 py-0.5 font-mono text-[11px] font-semibold tracking-wider text-positive">
+      <span className="size-1.5 rounded-full bg-positive" aria-hidden />
+      LIVE ({exchange})
+    </span>
+  );
+}
+
+/** Shown on every section: separates actual data date from last refresh check time. */
 export function SourceBadge({ meta }: { meta: SourceMeta }) {
+  const status = meta.syncStatus ?? "fallback";
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground" data-testid="source-badge">
       <span className="inline-flex items-center gap-1 rounded-md border bg-muted px-2 py-0.5">
         <Database className="size-3" aria-hidden />
         Source: {meta.source}
       </span>
-      <span className="inline-flex items-center gap-1 rounded-md border bg-muted px-2 py-0.5">
-        <CalendarDays className="size-3" aria-hidden />
-        As of {formatDate(meta.asOf)}
+
+      <span className="inline-flex items-center gap-1 rounded-md border bg-muted px-2 py-0.5 font-medium text-foreground">
+        <CalendarDays className="size-3 text-primary" aria-hidden />
+        Data as of {formatDate(meta.asOf)}
       </span>
+
+      {status === "updated" ? (
+        <span className="inline-flex items-center gap-1 rounded-md border border-positive/30 bg-positive-soft px-2 py-0.5 font-medium text-positive">
+          <CheckCircle2 className="size-3" aria-hidden />
+          Updated{meta.checkedAt ? ` · Checked ${meta.checkedAt}` : ""}
+        </span>
+      ) : null}
+
+      {status === "no_new_data" ? (
+        <span
+          title="Refresh completed successfully, but no newer records were published after the Data as of date."
+          className="inline-flex items-center gap-1 rounded-md border border-warning-border bg-warning-soft px-2 py-0.5 font-medium text-warning"
+        >
+          <Clock className="size-3" aria-hidden />
+          Checked {meta.checkedAt ?? "today"} · No newer records
+        </span>
+      ) : null}
     </div>
   );
 }

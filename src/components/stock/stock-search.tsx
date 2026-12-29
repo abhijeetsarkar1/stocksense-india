@@ -1,11 +1,10 @@
-import { useId, useRef, useState, type FormEvent } from "react";
-import { Search } from "lucide-react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { Loader2, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { listStocks, resolveTicker, searchStocks } from "@/lib/stock-data";
+import { resolveTicker, searchLiveStocksFn, searchStocks, type SearchHit } from "@/lib/stock-data";
 
 interface Props {
-  /** Receives what to open: a ticker, or an exact old symbol such as TATAMOTORS. */
   onSelect: (symbol: string) => void;
 }
 
@@ -13,9 +12,39 @@ export function StockSearch({ onSelect }: Props) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [hits, setHits] = useState<SearchHit[]>(() => searchStocks(""));
+  const [searching, setSearching] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const listId = useId();
-  const hits = searchStocks(query);
+
+  useEffect(() => {
+    const localHits = searchStocks(query);
+    setHits(localHits);
+
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      setSearching(false);
+      return;
+    }
+
+    let cancelled = false;
+    setSearching(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const remote = await searchLiveStocksFn({ data: trimmed });
+        if (!cancelled) setHits(remote);
+      } catch {
+        // Keep local hits on network failure
+      } finally {
+        if (!cancelled) setSearching(false);
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [query]);
 
   const choose = (symbol: string) => {
     setQuery("");
@@ -31,21 +60,18 @@ export function StockSearch({ onSelect }: Props) {
       setOpen(true);
       return;
     }
-    if (resolveTicker(typed)) {
-      choose(typed.toUpperCase().replace(/\s+/g, ""));
-      return;
-    }
     const first = hits[0];
     if (first) {
       choose(first.ticker);
       return;
     }
+    const resolved = resolveTicker(typed);
+    if (resolved) {
+      choose(resolved);
+      return;
+    }
     setOpen(false);
-    setError(
-      `No sample data for “${typed}”. Available: ${listStocks()
-        .map((s) => s.ticker)
-        .join(", ")}.`,
-    );
+    setError("Enter a valid NSE/BSE ticker symbol (for example: RELIANCE, TCS, ICICIBANK, ETERNAL).");
   };
 
   return (
@@ -58,7 +84,17 @@ export function StockSearch({ onSelect }: Props) {
     >
       <form onSubmit={submit} className="flex gap-2" role="search">
         <div className="relative min-w-0 flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          {searching ? (
+            <Loader2
+              className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 animate-spin text-muted-foreground"
+              aria-hidden
+            />
+          ) : (
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden
+            />
+          )}
           <Input
             value={query}
             onChange={(e) => {
@@ -70,7 +106,7 @@ export function StockSearch({ onSelect }: Props) {
             onKeyDown={(e) => {
               if (e.key === "Escape") setOpen(false);
             }}
-            placeholder="Search a stock, e.g. TCS or Infosys"
+            placeholder="Search any NSE/BSE stock, e.g. TCS, ICICI, ETERNAL..."
             aria-label="Search stocks"
             role="combobox"
             aria-expanded={open}
@@ -90,11 +126,11 @@ export function StockSearch({ onSelect }: Props) {
           id={listId}
           role="listbox"
           aria-label="Matching stocks"
-          className="absolute left-0 right-0 top-full z-40 mt-1 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-lg"
+          className="absolute left-0 right-0 top-full z-40 mt-1 max-h-80 overflow-y-auto rounded-lg border bg-popover text-popover-foreground shadow-lg"
         >
           {hits.length === 0 ? (
             <li className="px-3 py-3 text-sm text-muted-foreground">
-              No match. Available: {listStocks().map((s) => s.ticker).join(", ")}.
+              {searching ? "Searching NSE & BSE..." : "No matching stocks found. Try an exact NSE ticker."}
             </li>
           ) : (
             hits.map((hit) => (

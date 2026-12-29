@@ -1,9 +1,9 @@
-import { ArrowDown, ArrowUp, Minus, Star } from "lucide-react";
+import { ArrowDown, ArrowUp, Minus, RefreshCw, Star } from "lucide-react";
 import { METRICS, assessMetric, computeVerdict, type Tone } from "@/lib/analysis";
 import { formatMarketCap, inr } from "@/lib/format";
-import type { MetricKey, Stock } from "@/lib/stock-data";
+import type { MetricKey, SourceMeta, Stock } from "@/lib/stock-data";
 import { cn } from "@/lib/utils";
-import { SamplePill } from "./badges";
+import { PriceChart } from "./price-chart";
 
 const TONE_TEXT: Record<Tone, string> = {
   good: "text-positive",
@@ -36,10 +36,20 @@ interface Props {
   watched: boolean;
   onToggleWatch: () => void;
   openedByOldSymbol: string | null;
+  fundamentalsMeta?: SourceMeta;
+  onRefresh?: () => void;
+  refreshing?: boolean;
 }
 
-/** Stock summary: headline, price and verdict pill, three key figures. Presentation only. */
-export function StockSummary({ stock, watched, onToggleWatch, openedByOldSymbol }: Props) {
+export function StockSummary({
+  stock,
+  watched,
+  onToggleWatch,
+  openedByOldSymbol,
+  fundamentalsMeta,
+  onRefresh,
+  refreshing,
+}: Props) {
   const verdict = computeVerdict(stock);
   const figures: MetricKey[] = ["roe", stock.isBank ? "roa" : "roce", "pe"];
 
@@ -50,7 +60,16 @@ export function StockSummary({ stock, watched, onToggleWatch, openedByOldSymbol 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-ink-secondary">
             <span className="font-semibold text-ink">{stock.ticker}</span>
             <span>{stock.sector}</span>
-            <SamplePill />
+            {stock.isLive ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-positive">
+                <span className="size-1.5 rounded-full bg-emerald-500" />
+                Live NSE/BSE
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-ink-secondary">
+                NSE/BSE Snapshot
+              </span>
+            )}
           </div>
           <h1 className="mt-3 bg-linear-to-r from-headline-from to-headline-to bg-clip-text pb-1 text-4xl font-bold leading-[1.05] tracking-[-0.03em] text-transparent md:text-[56px]">
             {stock.name}
@@ -66,6 +85,20 @@ export function StockSummary({ stock, watched, onToggleWatch, openedByOldSymbol 
             <span className="h-4 w-px bg-ink-secondary/30" aria-hidden />
             <span className="text-sm text-ink-secondary">{verdict.label}</span>
           </div>
+
+          {onRefresh ? (
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={refreshing}
+              title="Re-fetch live market data"
+              className="inline-flex items-center gap-1.5 rounded-full bg-panel px-4 py-2.5 text-sm font-medium text-ink transition-colors hover:bg-accent disabled:opacity-50"
+            >
+              <RefreshCw className={cn("size-4", refreshing && "animate-spin")} aria-hidden />
+              <span className="hidden sm:inline">{refreshing ? "Syncing..." : "Refresh"}</span>
+            </button>
+          ) : null}
+
           <button
             type="button"
             onClick={onToggleWatch}
@@ -87,12 +120,18 @@ export function StockSummary({ stock, watched, onToggleWatch, openedByOldSymbol 
         ))}
       </dl>
 
-      <p className="mt-10 text-ink-secondary">
-        <span className="font-semibold text-ink">Sample figures.</span> Price and market cap of{" "}
-        {formatMarketCap(stock.marketCapCr)} are synthetic, as are the verdict inputs.
+      <PriceChart ticker={stock.ticker} history={stock.history ?? []} currentPrice={stock.price} />
+
+      <p className="mt-8 text-sm text-ink-secondary">
+        <span className="font-semibold text-ink">
+          {stock.isLive ? "Live market snapshot." : "Market snapshot."}
+        </span>{" "}
+        Market cap {formatMarketCap(stock.marketCapCr)}
+        {fundamentalsMeta?.asOf ? ` · Data as of ${fundamentalsMeta.asOf}` : ""}
+        {fundamentalsMeta?.syncStatus === "no_new_data" ? " (no newer exchange print since last check)" : ""}.
       </p>
       {openedByOldSymbol ? (
-        <p className="mt-2 text-ink-secondary" data-testid="alias-note">
+        <p className="mt-2 text-sm text-ink-secondary" data-testid="alias-note">
           {openedByOldSymbol} opens {stock.ticker} in this app.
         </p>
       ) : null}

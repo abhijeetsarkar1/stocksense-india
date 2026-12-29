@@ -2,16 +2,19 @@ import { ArrowDown, ArrowUp, Check, Minus, ThumbsDown, ThumbsUp, X } from "lucid
 import { cn } from "@/lib/utils";
 import {
   MAX_POINTS,
+  PERSONAS,
   VERDICT_RULES,
   buildProsCons,
   computeVerdict,
   metricsFor,
   type Check as RuleCheck,
+  type InvestorPersona,
   type VerdictLabel,
 } from "@/lib/analysis";
 import type { StockBundle } from "@/lib/stock-data";
 import { MetricCard } from "./metric-card";
 import { SectionHeader } from "./badges";
+import { FinancialStatementsSection } from "./financial-statements";
 
 const VERDICT_STYLE: Record<VerdictLabel, string> = {
   "Quality at Fair Value": "bg-positive-soft text-positive",
@@ -70,49 +73,59 @@ function PointList({ title, items, tone, empty }: { title: string; items: string
   );
 }
 
-export function HealthTab({ bundle }: { bundle: StockBundle }) {
-  const { stock, fundamentals } = bundle;
+export function HealthTab({ bundle, persona = "balanced" }: { bundle: StockBundle; persona?: InvestorPersona }) {
+  const { stock, fundamentals, statements } = bundle;
   const entries = metricsFor(stock);
-  const { pros, cons } = buildProsCons(stock);
-  const verdict = computeVerdict(stock);
+  const { pros, cons } = buildProsCons(stock, persona, statements?.items);
+  const verdict = computeVerdict(stock, persona);
+  const cfg = PERSONAS[persona];
 
   return (
     <div className="space-y-10">
       <section>
         <SectionHeader
           title="Key metrics"
-          description="Hover or tap a card for a plain-language explanation."
+          description={`Graded for a ${cfg.label} outlook. Hover or tap any card for its full name, formula, and explanation.`}
           meta={fundamentals}
         />
+        <div className="mb-4 rounded-lg border bg-card px-3.5 py-2.5 text-xs text-muted-foreground">
+          <span className="font-semibold text-foreground">{cfg.label}: </span>
+          {cfg.summary}
+        </div>
         <div className="mb-4 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-full bg-positive" aria-hidden />Green: better than benchmark</span>
-          <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-full bg-negative" aria-hidden />Red: worse</span>
-          <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-full bg-input" aria-hidden />Grey: within 5%</span>
-          <span className="inline-flex items-center gap-1"><ArrowUp className="size-3" aria-hidden /><ArrowDown className="size-3" aria-hidden /><Minus className="size-3" aria-hidden />Number is above, below or level with the benchmark</span>
+          <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-full bg-positive" aria-hidden />Emerald: strong safety/value</span>
+          <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-full bg-warning" aria-hidden />Amber: fair / in line</span>
+          <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-full bg-caution" aria-hidden />Orange: caution for this outlook</span>
+          <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-full bg-negative" aria-hidden />Red: red flag</span>
+          <span className="inline-flex items-center gap-1"><ArrowUp className="size-3" aria-hidden /><ArrowDown className="size-3" aria-hidden /><Minus className="size-3" aria-hidden />vs benchmark</span>
         </div>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
           {entries.map(({ def, point }) => (
-            <MetricCard key={def.key} def={def} point={point} stock={stock} />
+            <MetricCard key={def.key} def={def} point={point} stock={stock} persona={persona} />
           ))}
         </div>
       </section>
 
+      {statements ? (
+        <FinancialStatementsSection statements={statements.items} meta={statements} />
+      ) : null}
+
       <section>
         <SectionHeader
           title="Pros and cons"
-          description={`Built from the cards above: up to ${MAX_POINTS} strongest signals on each side.`}
+          description={`Built from the ratio cards and financial statements above under ${cfg.shortLabel} rules: up to ${MAX_POINTS} signals per side.`}
           meta={fundamentals}
         />
         <div className="grid gap-3 md:grid-cols-2">
-          <PointList title="Pros" items={pros} tone="good" empty="No metric is clearly better than both benchmarks." />
-          <PointList title="Cons" items={cons} tone="bad" empty="No metric is clearly worse than both benchmarks." />
+          <PointList title="Pros" items={pros} tone="good" empty="No metric clears both benchmarks under this outlook." />
+          <PointList title="Cons" items={cons} tone="bad" empty="No metric breaches benchmarks under this outlook." />
         </div>
       </section>
 
       <section>
         <SectionHeader
           title="Verdict"
-          description="Calculated from the scoring rules shown below, on sample data."
+          description="Calculated deterministically from the scoring rules shown below."
           meta={fundamentals}
         />
         <div className="rounded-xl border bg-card p-5">

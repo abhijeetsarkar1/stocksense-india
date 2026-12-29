@@ -1,9 +1,12 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { queryOptions, useSuspenseQuery } from "@tanstack/react-query";
 import { Link, createFileRoute, notFound, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
 import { z } from "zod";
+import { LoginScreen, ModePickerScreen, TradingComingSoonScreen } from "@/components/auth/auth-and-mode-gate";
+import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import type { InvestorPersona } from "@/lib/analysis";
 import { HealthTab } from "@/components/stock/health-tab";
 import { NewsTab } from "@/components/stock/news-tab";
 import { PageShell } from "@/components/stock/page-shell";
@@ -38,7 +41,7 @@ type TabValue = (typeof TABS)[number]["value"];
 
 const TITLE = "StockSense Invest — long-term research for Indian equities";
 const DESCRIPTION =
-  "Check financial health, compare peers and read news and broker calls for Indian stocks. A learning tool built on clearly labelled sample data.";
+  "Check financial health, analyze interactive price charts, compare peers and read news and broker calls for Indian stocks.";
 
 export const Route = createFileRoute("/")({
   validateSearch: searchSchema,
@@ -85,9 +88,9 @@ function UnknownStock() {
   return (
     <PageShell>
       <div className="rounded-xl border bg-card p-6">
-        <h1 className="text-xl font-semibold">No sample data for “{ticker}”</h1>
+        <h1 className="text-xl font-semibold">No data found for “{ticker}”</h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          This demo covers five stocks. Pick one to continue.
+          Try searching another NSE/BSE ticker or pick one below to continue.
         </p>
         <div className="mt-4">
           <StockLinks />
@@ -104,7 +107,7 @@ function LoadError({ error, reset }: ErrorComponentProps) {
       <div className="rounded-xl border bg-card p-6">
         <h1 className="text-xl font-semibold">This stock didn't load</h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          {error instanceof Error && error.message ? error.message : "Something went wrong while reading the sample data."}
+          {error instanceof Error && error.message ? error.message : "Something went wrong while loading stock data."}
         </p>
         <Button
           className="mt-4"
@@ -128,6 +131,20 @@ function Index() {
   const { stock } = bundle;
   const { ready, watchlist, lastTicker, toggleWatch, rememberTicker } = useSavedStocks();
 
+    const [persona, setPersona] = useState<InvestorPersona>("balanced");
+    const { user, loading: authLoading, mode } = useAuth();
+  useEffect(() => {
+    const saved = window.localStorage.getItem("stocksense-persona");
+    if (saved === "prudent" || saved === "balanced" || saved === "aggressive") {
+      setPersona(saved);
+    }
+  }, []);
+
+  const handlePersonaChange = (next: InvestorPersona) => {
+    setPersona(next);
+    window.localStorage.setItem("stocksense-persona", next);
+  };
+
   const requested = search.ticker;
   useEffect(() => {
     if (!ready) return;
@@ -141,8 +158,45 @@ function Index() {
     if (lastTicker !== ticker) rememberTicker(ticker);
   }, [ready, requested, ticker, lastTicker, navigate, rememberTicker]);
 
-  const tab: TabValue = TABS.find((t) => t.value === search.tab)?.value ?? "health";
-  const sortDir: SortDir = search.dir === "asc" ? "asc" : "desc";
+  const urlTab: TabValue = TABS.find((t) => t.value === search.tab)?.value ?? "health";
+  const urlSortKey = search.sort ?? "marketCapCr";
+  const urlSortDir: SortDir = search.dir === "asc" ? "asc" : "desc";
+
+  const [activeTab, setActiveTab] = useState<TabValue>(urlTab);
+  const [sortKey, setSortKey] = useState<string>(urlSortKey);
+  const [sortDir, setSortDir] = useState<SortDir>(urlSortDir);
+
+  useEffect(() => {
+    setActiveTab(urlTab);
+  }, [urlTab]);
+
+  useEffect(() => {
+    setSortKey(urlSortKey);
+    setSortDir(urlSortDir);
+  }, [urlSortKey, urlSortDir]);
+
+  const handleTabChange = (value: string) => {
+    const next: TabValue = TABS.find((t) => t.value === value)?.value ?? "health";
+    setActiveTab(next);
+    void navigate({
+      to: ".",
+      search: (prev) => ({ ...prev, tab: next }),
+      replace: true,
+      resetScroll: false,
+    });
+  };
+
+  const handlePeerSort = (key: string, dir: SortDir) => {
+    setSortKey(key);
+    setSortDir(dir);
+    void navigate({
+      to: ".",
+      search: (prev) => ({ ...prev, sort: key, dir }),
+      replace: true,
+      resetScroll: false,
+    });
+  };
+
   const watched = watchlist.includes(ticker);
   const openedByOldSymbol =
     requested !== undefined && requested.toUpperCase().replace(/\s+/g, "") !== ticker ? requested.toUpperCase() : null;
@@ -150,8 +204,19 @@ function Index() {
   const openStock = (symbol: string) =>
     void navigate({ to: ".", search: (prev) => ({ ...prev, ticker: symbol }) });
 
+      if (authLoading) {
+      return (
+        <div className="flex min-h-screen items-center justify-center bg-slate-950 text-sm text-slate-400">
+          Loading your workspace...
+        </div>
+      );
+    }
+    if (!user) return <LoginScreen />;
+    if (!mode) return <ModePickerScreen />;
+    if (mode === "trading") return <TradingComingSoonScreen />;
+
   return (
-    <PageShell>
+    <PageShell onPersonaChange={handlePersonaChange} persona={persona}>
       <StockSearch onSelect={openStock} />
 
       <div className="mt-3 flex flex-wrap items-center gap-2 text-sm" data-testid="watchlist">
@@ -180,13 +245,10 @@ function Index() {
         watched={watched}
         onToggleWatch={() => toggleWatch(ticker)}
         openedByOldSymbol={openedByOldSymbol}
+        fundamentalsMeta={bundle.fundamentals}
       />
 
-      <Tabs
-        value={tab}
-        onValueChange={(value) => void navigate({ to: ".", search: (prev) => ({ ...prev, tab: value }) })}
-        className="mt-6"
-      >
+      <Tabs value={activeTab} onValueChange={handleTabChange} className="mt-6">
         <TabsList className="grid h-auto w-full grid-cols-3 sm:inline-flex sm:w-auto">
           {TABS.map((t) => (
             <TabsTrigger key={t.value} value={t.value} className="px-2 py-2 text-xs sm:px-4 sm:text-sm">
@@ -195,14 +257,15 @@ function Index() {
           ))}
         </TabsList>
         <TabsContent value="health" className="mt-6">
-          <HealthTab bundle={bundle} />
+          <HealthTab bundle={bundle} persona={persona} />
         </TabsContent>
         <TabsContent value="peers" className="mt-6">
           <PeersTab
             bundle={bundle}
-            sortKey={search.sort ?? "marketCapCr"}
+            sortKey={sortKey}
             sortDir={sortDir}
-            onSort={(key, dir) => void navigate({ to: ".", search: (prev) => ({ ...prev, sort: key, dir }) })}
+            onSort={handlePeerSort}
+            onSelectStock={openStock}
           />
         </TabsContent>
         <TabsContent value="news" className="mt-6">

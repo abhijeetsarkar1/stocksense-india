@@ -3,10 +3,13 @@ import { ArrowDown, ArrowUp, Info, Minus } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import {
+  PERSONAS,
   PLEDGE_RED_FLAG,
   assessMetric,
   holdingChange,
   type Comparison,
+  type Grade,
+  type InvestorPersona,
   type MetricDef,
   type Tone,
 } from "@/lib/analysis";
@@ -18,10 +21,25 @@ const TONE_TEXT: Record<Tone, string> = {
   neutral: "text-muted-foreground",
 };
 
-const TONE_EDGE: Record<Tone, string> = {
-  good: "border-l-positive",
-  bad: "border-l-negative",
-  neutral: "border-l-input",
+const GRADE_TEXT: Record<Grade, string> = {
+  emerald: "text-positive",
+  amber: "text-warning",
+  orange: "text-caution",
+  red: "text-negative",
+};
+
+const GRADE_EDGE: Record<Grade, string> = {
+  emerald: "border-l-positive",
+  amber: "border-l-warning-border",
+  orange: "border-l-caution",
+  red: "border-l-negative",
+};
+
+const GRADE_BADGE: Record<Grade, { label: string; className: string }> = {
+  emerald: { label: "Strong", className: "bg-positive-soft text-positive" },
+  amber: { label: "Fair", className: "bg-warning-soft text-warning" },
+  orange: { label: "Caution", className: "bg-caution-soft text-caution" },
+  red: { label: "Red Flag", className: "bg-negative-soft text-negative" },
 };
 
 const TONE_WORD: Record<Tone, string> = { good: "Better", bad: "Worse", neutral: "In line" };
@@ -54,10 +72,21 @@ function Change({ label, series }: { label: string; series: number[] }) {
   );
 }
 
-export function MetricCard({ def, point, stock }: { def: MetricDef; point: MetricPoint; stock: Stock }) {
-  const assessment = assessMetric(def, point);
+export function MetricCard({
+  def,
+  point,
+  stock,
+  persona = "balanced",
+}: {
+  def: MetricDef;
+  point: MetricPoint;
+  stock: Stock;
+  persona?: InvestorPersona;
+}) {
+  const assessment = assessMetric(def, point, persona);
   const [open, setOpen] = useState(false);
   const hovering = useRef(false);
+  const badge = GRADE_BADGE[assessment.grade];
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -66,7 +95,8 @@ export function MetricCard({ def, point, stock }: { def: MetricDef; point: Metri
           type="button"
           data-testid={`metric-${def.key}`}
           data-tone={assessment.overall}
-          aria-label={`${def.label}: ${def.format(point.value)}. Show explanation`}
+          data-grade={assessment.grade}
+          aria-label={`${def.label} (${def.fullName}): ${def.format(point.value)}. Show explanation`}
           onPointerEnter={(e) => {
             if (e.pointerType === "mouse") {
               hovering.current = true;
@@ -80,20 +110,24 @@ export function MetricCard({ def, point, stock }: { def: MetricDef; point: Metri
             }
           }}
           onClick={(e) => {
-            // With a mouse the card is already open from hover; don't let the click close it.
             if (hovering.current) e.preventDefault();
           }}
           className={cn(
             "flex h-full w-full flex-col gap-2 rounded-lg border border-l-4 bg-card p-3 text-left shadow-xs transition-shadow hover:shadow-md focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring",
-            TONE_EDGE[assessment.overall],
+            GRADE_EDGE[assessment.grade],
           )}
         >
           <span className="flex items-center justify-between gap-2">
             <span className="min-w-0 truncate text-xs font-medium text-muted-foreground">{def.label}</span>
-            <Info className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="inline-flex shrink-0 items-center gap-1.5">
+              <span className={cn("rounded-full px-1.5 py-0.5 text-[10px] font-semibold", badge.className)}>
+                {badge.label}
+              </span>
+              <Info className="size-3.5 text-muted-foreground" aria-hidden />
+            </span>
           </span>
           <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-            <span className={cn("font-mono text-2xl font-semibold tracking-tight", assessment.overall === "neutral" ? "text-foreground" : TONE_TEXT[assessment.overall])}>
+            <span className={cn("font-mono text-2xl font-semibold tracking-tight", GRADE_TEXT[assessment.grade])}>
               {def.format(point.value)}
             </span>
             {assessment.pledgeAlert ? (
@@ -117,13 +151,30 @@ export function MetricCard({ def, point, stock }: { def: MetricDef; point: Metri
       </PopoverTrigger>
       <PopoverContent
         side="top"
-        className="w-72 text-sm"
+        className="w-80 text-sm"
         onOpenAutoFocus={(e) => e.preventDefault()}
         data-testid={`tip-${def.key}`}
       >
-        <p className="font-semibold">{def.label}</p>
-        <p className="mt-1.5 leading-relaxed">{def.explain(point.value, stock)}</p>
-        {point.neutralReason ? <p className="mt-1.5 text-muted-foreground">{point.neutralReason}</p> : null}
+        <div className="border-b pb-2">
+          <div className="flex items-center justify-between gap-2">
+            <p className="font-semibold text-foreground">{def.label}</p>
+            <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", badge.className)}>
+              {badge.label} ({PERSONAS[persona].shortLabel})
+            </span>
+          </div>
+          <p className="mt-0.5 text-xs font-medium text-primary">{def.fullName}</p>
+          <p className="mt-1 rounded bg-muted px-2 py-1 font-mono text-[11px] text-muted-foreground">
+            Formula: {def.formula}
+          </p>
+        </div>
+
+        <p className="mt-2 leading-relaxed">{def.explain(point.value, stock)}</p>
+
+        <div className="mt-2 rounded-md bg-muted/70 p-2 text-xs leading-relaxed">
+          <span className="font-semibold text-foreground">Why {badge.label}: </span>
+          <span className="text-muted-foreground">{assessment.personaRationale}</span>
+        </div>
+
         <p className="mt-2 border-t pt-2 text-xs text-muted-foreground">
           <span className="font-semibold text-foreground">Rule of thumb:</span> {def.ruleOfThumb}
         </p>
