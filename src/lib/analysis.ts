@@ -1046,3 +1046,507 @@ export function summarizeBrokerCalls(calls: BrokerCall[], currentPrice: number):
     stanceLabel,
   };
 }
+
+/* -------------------------------------------------------------------------- */
+/*  Corporate-Finance P&L Forecasting Engine (Indian B-School Methodology)    */
+/* -------------------------------------------------------------------------- */
+
+export type ForecastHorizon = 3 | 5;
+
+export interface ForecastAssumptions {
+  scenario: InvestorPersona;
+  scenarioLabel: string;
+  horizonYears: ForecastHorizon;
+  basePeriod: string;
+  /** Company historical normalized revenue CAGR (%) used as starting anchor. */
+  companyHistGrowthPct: number;
+  /** Same-industry peer median revenue growth (%) used for mean reversion. */
+  industryGrowthPct: number;
+  /** Year-1 projected sales growth (%) fading smoothly to Year-N growth (%). */
+  year1GrowthPct: number;
+  terminalGrowthPct: number;
+  /** Operating margin (OPM / Financing Margin %) trajectory from base FY to Year-N. */
+  baseOpmPct: number;
+  industryOpmPct: number;
+  targetOpmPct: number;
+  /** Effective tax rate normalized toward India's Sec. 115BAA regime (~25.17%). */
+  effectiveTaxRatePct: number;
+  /** Implied projected Sales & Net Profit CAGR over the forecast window. */
+  projectedSalesCagrPct: number;
+  projectedProfitCagrPct: number | null;
+  methodologyNote: string;
+}
+
+export interface ProfitLossForecastResult {
+  /** Combined P&L table: last `historyCount` completed FYs + `horizonYears` forecasted `E` columns. */
+  table: StatementTable;
+  /** Index of the first forecasted column (`periods[forecastStartIndex]` ends with `E`). */
+  forecastStartIndex: number;
+  /** Quantitative driver assumptions exposed transparently to the user. */
+  assumptions: ForecastAssumptions;
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function medianValues(vals: number[]): number | null {
+  const clean = vals.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+  if (!clean.length) return null;
+  const mid = Math.floor(clean.length / 2);
+  return clean.length % 2 === 1 ? clean[mid]! : (clean[mid - 1]! + clean[mid]!) / 2;
+}
+
+function cagr(start: number, end: number, years: number): number | null {
+  if (years <= 0 || start <= 0 || end <= 0) return null;
+  return (Math.pow(end / start, 1 / years) - 1) * 100;
+}
+
+function parseFiscalLabel(period: string): { month: string; year: number } {
+  const clean = period.replace(/\s*\(S\)\s*/i, "").trim();
+  const m = clean.match(/^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{4})$/i);
+  if (m?.[1] && m[2]) {
+    const mon = m[1][0]!.toUpperCase() + m[1].slice(1, 3).toLowerCase();
+    return { month: mon, year: Number(m[2]) };
+  }
+  const yrOnly = clean.match(/(20\d{2})/);
+  return { month: "Mar", year: yrOnly?.[1] ? Number(yrOnly[1]) : 2026 };
+}
+
+/**
+ * Projects a company's Profit & Loss statement over 3 or 5 fiscal years using the
+ * Percent-of-Sales + Competitive Fade + Indian Tax Normalization framework taught
+ * in premier Indian B-schools (IIMs / ISB / NMIMS):
+ *
+ *  1. Top-line Sales: Blends company historical 3Y/5Y CAGR with industry peer median growth
+ *     (anchored to TTM momentum when TTM is ahead of last FY), then applies competitive fade
+ *     toward sustainable long-run industry / India nominal GDP growth.
+ *  2. Operating Profit & Expenses: Converges OPM% gradually toward industry median with
+ *     scenario-specific operating leverage (Pessimistic compression / Balanced convergence /
+ *     Optimistic expansion), preserving Sales - Expenses = Operating Profit (or Bank Financing Profit).
+ *  3. Other Income, Depreciation, Interest: Modeled via treasury yield drift, capital-intensity
+ *     (% of sales), and balance-sheet debt/refinancing trajectory (or cost-of-funds for banks).
+ *  4. PBT, Tax %, Net Profit, EPS: Exact accounting waterfall with tax rate normalizing toward
+ *     India's Sec. 115BAA statutory corporate tax rate (25.17%) when PBT > 0.
+ *  5. Persona / Scenario sensitivity: Guaranteed Pessimistic (Prudent) < Balanced < Optimistic (Aggressive).
+ */
+export function forecastProfitAndLoss(
+  profitLoss: StatementTable,
+  stock: Stock,
+  options?: {
+    persona?: InvestorPersona | undefined;
+    peers?: PeerRow[] | undefined;
+    horizonYears?: ForecastHorizon | undefined;
+    historyYears?: number | undefined;
+  },
+): ProfitLossForecastResult | null {
+  const persona: InvestorPersona = options?.persona ?? "balanced";
+  const horizonYears: ForecastHorizon = options?.horizonYears ?? 5;
+  const historyYears = options?.historyYears ?? 5;
+  const peers = options?.peers ?? [];
+
+  if (!profitLoss.periods.length || !profitLoss.rows.length) return null;
+
+  // Identify TTM column (used as real-time run-rate anchor, excluded from historical FY columns)
+  const ttmIndex = profitLoss.periods.findIndex((p) => /^ttm$/i.test(p.trim()));
+  const fyIndices = profitLoss.periods
+    .map((p, idx) => ({ p, idx }))
+    .filter(({ p }) => !/^ttm$/i.test(p.trim()))
+    .map(({ idx }) => idx);
+
+  if (fyIndices.length < 2) return null;
+
+  const lastFyIdx = fyIndices[fyIndices.length - 1]!;
+  const visibleHistIndices = fyIndices.slice(-historyYears);
+
+  const findRow = (re: RegExp) => profitLoss.rows.find((r) => re.test(r.label));
+  const salesRow = findRow(/^(sales|revenue)$/i);
+  if (!salesRow) return null;
+
+  const lastSales = salesRow.values[lastFyIdx];
+  if (lastSales === null || lastSales === undefined || lastSales <= 0) return null;
+
+  const isBankFormat =
+    stock.isBank || profitLoss.rows.some((r) => /^financing profit$/i.test(r.label));
+
+  const opProfitRow = findRow(/^(operating profit|financing profit)$/i);
+  const opmRow = findRow(/^(opm|financing margin)/i);
+  const otherIncomeRow = findRow(/^other income$/i);
+  const interestRow = findRow(/^interest$/i);
+  const depRow = findRow(/^depreciation$/i);
+  const taxPctRow = findRow(/^tax\s*%$/i);
+  const netProfitRow = findRow(/^net profit$/i);
+  const epsRow = findRow(/^eps/i);
+  const payoutRow = findRow(/^dividend payout/i);
+
+  const recentNonNull = (row: StatementTable["rows"][number] | undefined, count = 3): number[] => {
+    if (!row) return [];
+    const vals: number[] = [];
+    for (let i = fyIndices.length - 1; i >= 0 && vals.length < count; i--) {
+      const v = row.values[fyIndices[i]!];
+      if (v !== null && v !== undefined && Number.isFinite(v)) vals.push(v);
+    }
+    return vals;
+  };
+
+  // --- 1. Revenue Growth Drivers (Historical + Industry Peer Benchmark + TTM Momentum + Competitive Fade) ---
+  const fySalesSeries = fyIndices
+    .map((i) => salesRow.values[i])
+    .filter((v): v is number => v !== null && v !== undefined && v > 0);
+  const nSales = fySalesSeries.length;
+
+  const histCagr3 =
+    (nSales >= 4 ? cagr(fySalesSeries[nSales - 4]!, fySalesSeries[nSales - 1]!, 3) : null) ??
+    stock.metrics.revCagr3?.value ??
+    null;
+  const histCagr5 =
+    (nSales >= 6 ? cagr(fySalesSeries[nSales - 6]!, fySalesSeries[nSales - 1]!, 5) : null) ??
+    stock.metrics.revCagr5?.value ??
+    null;
+  const latestYoY =
+    nSales >= 2
+      ? ((fySalesSeries[nSales - 1]! - fySalesSeries[nSales - 2]!) / fySalesSeries[nSales - 2]!) * 100
+      : null;
+
+  // Winsorize extreme hyper-growth or crisis years before blending
+  const win = (v: number) => clamp(v, -12, 42);
+  let companyHistGrowth = 11.0;
+  const growthParts: { val: number; weight: number }[] = [];
+  if (histCagr3 !== null) growthParts.push({ val: win(histCagr3), weight: 0.45 });
+  if (histCagr5 !== null) growthParts.push({ val: win(histCagr5), weight: 0.35 });
+  if (latestYoY !== null) growthParts.push({ val: win(latestYoY), weight: 0.2 });
+  if (growthParts.length) {
+    const totalW = growthParts.reduce((s, x) => s + x.weight, 0);
+    companyHistGrowth = growthParts.reduce((s, x) => s + x.val * x.weight, 0) / totalW;
+  }
+
+  // Industry peer median 3Y sales growth (excluding self when >= 2 peers exist)
+  const peerGrowthVals = peers
+    .filter((p) => p.ticker !== stock.ticker && p.growth3 !== null && Number.isFinite(p.growth3))
+    .map((p) => p.growth3!);
+  const industryGrowth = clamp(
+    medianValues(peerGrowthVals) ?? stock.metrics.revCagr3?.sectorMedian ?? 10.5,
+    4.0,
+    28.0,
+  );
+
+  // Relative competitive blend: 65% company track record + 35% industry benchmark
+  let baseYr1Growth = clamp(0.65 * companyHistGrowth + 0.35 * industryGrowth, -2.0, 35.0);
+
+  // Incorporate real-time TTM run-rate if TTM sales have already outpaced last completed FY
+  const ttmSales = ttmIndex >= 0 ? salesRow.values[ttmIndex] : null;
+  if (ttmSales !== null && ttmSales !== undefined && ttmSales > lastSales * 1.03) {
+    const ttmPace = clamp(((ttmSales - lastSales) / lastSales) * 100, 0, 42);
+    // Blend upward toward already-realized TTM pace so FY+1E does not artificially dip below TTM
+    baseYr1Growth = clamp(Math.max(baseYr1Growth, 0.45 * baseYr1Growth + 0.55 * ttmPace), 2.0, 38.0);
+  }
+
+  // Long-run sustainable Year-5 terminal growth anchored by industry norm & India nominal GDP (~10%)
+  const baseTerminalGrowth = clamp(0.55 * industryGrowth + 0.45 * 9.5, 7.0, 15.0);
+
+  // --- 2. Operating Margin (OPM %) Drivers (Recency-Weighted + Industry Convergence) ---
+  const recentOpms = recentNonNull(opmRow, 3);
+  const lastOpmFromRow = opmRow?.values[lastFyIdx];
+  const lastOpProfit = opProfitRow?.values[lastFyIdx];
+  const baseOpmPct =
+    lastOpmFromRow !== null && lastOpmFromRow !== undefined
+      ? lastOpmFromRow
+      : lastOpProfit !== null && lastOpProfit !== undefined
+        ? (lastOpProfit / lastSales) * 100
+        : (stock.metrics.opm?.value ?? 15.0);
+
+  // Recency-weighted company OPM (protects turning-around companies from stale multi-year losses)
+  let recencyOpm = baseOpmPct;
+  if (recentOpms.length >= 2) {
+    const weights = [0.55, 0.3, 0.15];
+    let sum = 0;
+    let wSum = 0;
+    recentOpms.forEach((v, idx) => {
+      const w = weights[idx] ?? 0.1;
+      sum += v * w;
+      wSum += w;
+    });
+    recencyOpm = Math.max(sum / wSum, baseOpmPct - 3.0);
+  }
+
+  const peerOpmVals = peers
+    .filter((p) => p.ticker !== stock.ticker && p.opm !== null && Number.isFinite(p.opm))
+    .map((p) => p.opm!);
+  const industryOpmPct = clamp(
+    medianValues(peerOpmVals) ?? stock.metrics.opm?.sectorMedian ?? baseOpmPct,
+    -5.0,
+    55.0,
+  );
+
+  // Balanced Year-5 OPM converges 30% toward industry median (textbook competitive mean reversion)
+  const baseTargetOpm = clamp(0.7 * recencyOpm + 0.3 * industryOpmPct, -10.0, 65.0);
+
+  // --- 3. Apply Persona / Scenario Modifiers (Guarantees Prudent < Balanced < Aggressive) ---
+  let year1GrowthPct: number;
+  let terminalGrowthPct: number;
+  let targetOpmPct: number;
+  let taxTargetPct: number;
+  let interestDrift: number;
+  let otherIncomeGrowth: number;
+  let depRatioShiftPts: number;
+  let shareDilutionRate: number;
+  let scenarioLabel: string;
+
+  if (persona === "prudent") {
+    scenarioLabel = "Pessimistic (Prudent)";
+    year1GrowthPct = clamp(baseYr1Growth * 0.72 - 1.5, -5.0, Math.max(-2.0, baseYr1Growth - 1.5));
+    terminalGrowthPct = clamp(baseTerminalGrowth * 0.75 - 1.0, 2.5, Math.max(2.5, baseTerminalGrowth - 1.0));
+    targetOpmPct = clamp(baseTargetOpm - 1.75, -15.0, 65.0);
+    taxTargetPct = 26.5;
+    interestDrift = 0.035; // +3.5%/yr higher refinancing cost
+    otherIncomeGrowth = 0.03;
+    depRatioShiftPts = 0.2;
+    shareDilutionRate = 0.01;
+  } else if (persona === "aggressive") {
+    scenarioLabel = "Optimistic (Aggressive)";
+    year1GrowthPct = clamp(baseYr1Growth * 1.18 + 1.5, baseYr1Growth + 1.5, 48.0);
+    terminalGrowthPct = clamp(baseTerminalGrowth * 1.18 + 1.0, baseTerminalGrowth + 1.0, 20.0);
+    targetOpmPct = clamp(baseTargetOpm + 1.75, -10.0, 72.0);
+    taxTargetPct = 24.0;
+    interestDrift = -0.04; // -4%/yr deleveraging from strong FCF
+    otherIncomeGrowth = 0.07;
+    depRatioShiftPts = -0.2;
+    shareDilutionRate = 0.0;
+  } else {
+    scenarioLabel = "Balanced (Base Case)";
+    year1GrowthPct = baseYr1Growth;
+    terminalGrowthPct = baseTerminalGrowth;
+    targetOpmPct = baseTargetOpm;
+    taxTargetPct = 25.17; // India Sec. 115BAA statutory corporate tax rate
+    interestDrift = 0.01;
+    otherIncomeGrowth = 0.05;
+    depRatioShiftPts = 0.0;
+    shareDilutionRate = 0.005;
+  }
+
+  // --- 4. Non-Operating & Capital-Intensity Ratios ---
+  // Other Income: 3-year median anchored to latest (avoids one-off spikes)
+  const recentOtherInc = recentNonNull(otherIncomeRow, 3);
+  const baseOtherIncome = medianValues(recentOtherInc) ?? (otherIncomeRow?.values[lastFyIdx] ?? 0);
+
+  // Depreciation: 3-year average % of sales
+  const depRatios: number[] = [];
+  for (let i = Math.max(0, fyIndices.length - 3); i < fyIndices.length; i++) {
+    const idx = fyIndices[i]!;
+    const s = salesRow.values[idx];
+    const d = depRow?.values[idx];
+    if (s && s > 0 && d !== null && d !== undefined && d >= 0) {
+      depRatios.push((d / s) * 100);
+    }
+  }
+  const baseDepPct = depRatios.length
+    ? depRatios.reduce((a, b) => a + b, 0) / depRatios.length
+    : 0;
+
+  // Interest: for non-banks anchored to debt service; for banks modeled as % of revenue
+  const lastInterest = Math.max(0, interestRow?.values[lastFyIdx] ?? 0);
+  const bankInterestRatios: number[] = [];
+  if (isBankFormat) {
+    for (let i = Math.max(0, fyIndices.length - 3); i < fyIndices.length; i++) {
+      const idx = fyIndices[i]!;
+      const s = salesRow.values[idx];
+      const intr = interestRow?.values[idx];
+      if (s && s > 0 && intr !== null && intr !== undefined && intr >= 0) {
+        bankInterestRatios.push((intr / s) * 100);
+      }
+    }
+  }
+  const baseBankInterestPct = bankInterestRatios.length
+    ? bankInterestRatios.reduce((a, b) => a + b, 0) / bankInterestRatios.length
+    : (lastInterest / lastSales) * 100;
+
+  // Historical normalized positive effective tax rate (for smooth convergence to Sec. 115BAA 25.17%)
+  const validTaxRates = recentNonNull(taxPctRow, 3).filter((t) => t >= 12 && t <= 38);
+  const baseTaxRate = validTaxRates.length
+    ? validTaxRates.reduce((a, b) => a + b, 0) / validTaxRates.length
+    : taxTargetPct;
+
+  // Implied diluted share count (Cr) for EPS calculation
+  const lastNp = netProfitRow?.values[lastFyIdx] ?? null;
+  const lastEps = epsRow?.values[lastFyIdx] ?? null;
+  const impliedSharesCr =
+    lastNp !== null && lastEps !== null && Math.abs(lastEps) >= 0.01 && Math.abs(lastNp / lastEps) > 0.1
+      ? Math.abs(lastNp / lastEps)
+      : stock.price > 0 && stock.marketCapCr > 0
+        ? stock.marketCapCr / stock.price
+        : null;
+
+  const medianPayoutPct = clamp(medianValues(recentNonNull(payoutRow, 3)) ?? 0, 0, 100);
+
+  // --- 5. Generate Year-by-Year Forecast Waterfall ---
+  const { month: baseMonth, year: baseYear } = parseFiscalLabel(profitLoss.periods[lastFyIdx]!);
+  const forecastPeriods: string[] = [];
+
+  const fSales: number[] = [];
+  const fYoY: number[] = [];
+  const fExpenses: number[] = [];
+  const fOpProfit: number[] = [];
+  const fOpm: number[] = [];
+  const fOtherIncome: number[] = [];
+  const fInterest: number[] = [];
+  const fDep: number[] = [];
+  const fPbt: number[] = [];
+  const fTaxPct: number[] = [];
+  const fNetProfit: number[] = [];
+  const fEps: (number | null)[] = [];
+  const fPayout: number[] = [];
+
+  let prevSales = lastSales;
+  let prevInterest = lastInterest;
+  let prevOtherIncome = baseOtherIncome;
+
+  for (let y = 1; y <= horizonYears; y++) {
+    forecastPeriods.push(`${baseMonth} ${baseYear + y}E`);
+    const progress = horizonYears > 1 ? (y - 1) / (horizonYears - 1) : 0;
+    const ramp = y / horizonYears;
+
+    // 5a. Sales with linear competitive fade
+    const gYear = year1GrowthPct + progress * (terminalGrowthPct - year1GrowthPct);
+    const sales = Number((prevSales * (1 + gYear / 100)).toFixed(2));
+    const actualYoY = Number((((sales - prevSales) / prevSales) * 100).toFixed(2));
+
+    // 5b. OPM % converging smoothly toward scenario target
+    const opm = Number((baseOpmPct + ramp * (targetOpmPct - baseOpmPct)).toFixed(2));
+    const opProfit = Number(((sales * opm) / 100).toFixed(2));
+
+    // 5c. Interest & Expenses (respecting Bank vs Non-Bank P&L structure)
+    let interest: number;
+    let expenses: number;
+    if (isBankFormat) {
+      const bankIntShift = persona === "prudent" ? 0.6 : persona === "aggressive" ? -0.5 : 0;
+      const intPct = clamp(baseBankInterestPct + ramp * bankIntShift, 5, 85);
+      interest = Number(((sales * intPct) / 100).toFixed(2));
+      // For Banks: Financing Profit = Revenue - Interest - Expenses
+      expenses = Number((sales - interest - opProfit).toFixed(2));
+    } else {
+      interest = Number(Math.max(0, prevInterest * (1 + interestDrift)).toFixed(2));
+      // For Non-Banks: Operating Profit = Sales - Expenses
+      expenses = Number((sales - opProfit).toFixed(2));
+    }
+
+    // 5d. Other Income & Depreciation
+    const otherIncome = otherIncomeRow
+      ? Number((prevOtherIncome * (1 + otherIncomeGrowth)).toFixed(2))
+      : 0;
+    const depPct = clamp(baseDepPct + ramp * depRatioShiftPts, 0, 30);
+    const dep = depRow ? Number(((sales * depPct) / 100).toFixed(2)) : 0;
+
+    // 5e. PBT exact identity
+    const pbt = isBankFormat
+      ? Number((opProfit + otherIncome - dep).toFixed(2))
+      : Number((opProfit + otherIncome - interest - dep).toFixed(2));
+
+    // 5f. Effective Tax Rate (Sec. 115BAA normalized when profitable)
+    const taxPct =
+      pbt > 0 ? Number((baseTaxRate + ramp * (taxTargetPct - baseTaxRate)).toFixed(2)) : 0;
+    const netProfit =
+      pbt > 0 ? Number((pbt * (1 - taxPct / 100)).toFixed(2)) : Number(pbt.toFixed(2));
+
+    // 5g. EPS with scenario share dilution
+    const sharesAtYear =
+      impliedSharesCr !== null ? impliedSharesCr * Math.pow(1 + shareDilutionRate, y) : null;
+    const eps =
+      sharesAtYear !== null && sharesAtYear > 0
+        ? Number((netProfit / sharesAtYear).toFixed(2))
+        : null;
+
+    const payout = netProfit > 0 ? Number(medianPayoutPct.toFixed(2)) : 0;
+
+    fSales.push(sales);
+    fYoY.push(actualYoY);
+    fExpenses.push(expenses);
+    fOpProfit.push(opProfit);
+    fOpm.push(opm);
+    fOtherIncome.push(otherIncome);
+    fInterest.push(interest);
+    fDep.push(dep);
+    fPbt.push(pbt);
+    fTaxPct.push(taxPct);
+    fNetProfit.push(netProfit);
+    fEps.push(eps);
+    fPayout.push(payout);
+
+    prevSales = sales;
+    prevInterest = interest;
+    prevOtherIncome = otherIncome;
+  }
+
+  // --- 6. Assemble Combined StatementTable (Last N Historical FYs + Forecasted E Years) ---
+  const combinedPeriods = [
+    ...visibleHistIndices.map((idx) => profitLoss.periods[idx]!),
+    ...forecastPeriods,
+  ];
+
+  const getForecastSeriesForRow = (label: string): (number | null)[] => {
+    if (/^(sales|revenue)$/i.test(label)) return fSales;
+    if (/yoy.*(sales|revenue)/i.test(label)) return fYoY;
+    if (/^expenses$/i.test(label)) return fExpenses;
+    if (/^(operating profit|financing profit)$/i.test(label)) return fOpProfit;
+    if (/^(opm|financing margin)/i.test(label)) return fOpm;
+    if (/^other income$/i.test(label)) return fOtherIncome;
+    if (/^interest$/i.test(label)) return fInterest;
+    if (/^depreciation$/i.test(label)) return fDep;
+    if (/^profit before tax$/i.test(label)) return fPbt;
+    if (/^tax\s*%$/i.test(label)) return fTaxPct;
+    if (/^net profit$/i.test(label)) return fNetProfit;
+    if (/^eps/i.test(label)) return fEps;
+    if (/^dividend payout/i.test(label)) return fPayout;
+    return Array.from({ length: horizonYears }, () => null);
+  };
+
+  const combinedRows = profitLoss.rows.map((row) => ({
+    ...row,
+    values: [
+      ...visibleHistIndices.map((idx) => row.values[idx] ?? null),
+      ...getForecastSeriesForRow(row.label),
+    ],
+  }));
+
+  const combinedPdfLinks = profitLoss.pdfLinks
+    ? [
+        ...visibleHistIndices.map((idx) => profitLoss.pdfLinks?.[idx] ?? null),
+        ...Array.from({ length: horizonYears }, () => null),
+      ]
+    : undefined;
+
+  const projectedSalesCagrPct = Number(
+    (cagr(lastSales, fSales[fSales.length - 1]!, horizonYears) ?? year1GrowthPct).toFixed(2),
+  );
+  const finalNp = fNetProfit[fNetProfit.length - 1]!;
+  const projectedProfitCagrPct =
+    lastNp !== null && lastNp > 0 && finalNp > 0
+      ? Number((cagr(lastNp, finalNp, horizonYears) ?? 0).toFixed(2))
+      : null;
+
+  return {
+    table: {
+      periods: combinedPeriods,
+      rows: combinedRows,
+      ...(combinedPdfLinks ? { pdfLinks: combinedPdfLinks, pdfRowLabel: profitLoss.pdfRowLabel } : {}),
+    },
+    forecastStartIndex: visibleHistIndices.length,
+    assumptions: {
+      scenario: persona,
+      scenarioLabel,
+      horizonYears,
+      basePeriod: profitLoss.periods[lastFyIdx]!,
+      companyHistGrowthPct: Number(companyHistGrowth.toFixed(2)),
+      industryGrowthPct: Number(industryGrowth.toFixed(2)),
+      year1GrowthPct: Number(year1GrowthPct.toFixed(2)),
+      terminalGrowthPct: Number(terminalGrowthPct.toFixed(2)),
+      baseOpmPct: Number(baseOpmPct.toFixed(2)),
+      industryOpmPct: Number(industryOpmPct.toFixed(2)),
+      targetOpmPct: Number(targetOpmPct.toFixed(2)),
+      effectiveTaxRatePct: Number(taxTargetPct.toFixed(2)),
+      projectedSalesCagrPct,
+      projectedProfitCagrPct,
+      methodologyNote:
+        "Built using the Percent-of-Sales & Competitive Fade framework: top-line growth blends company 3Y/5Y CAGR with industry peer medians and fades over 5 years toward sustainable long-run growth; OPM converges with scenario operating leverage; PBT and Net Profit follow exact accounting identities normalized to India's Sec. 115BAA (25.17%) corporate tax regime.",
+    },
+  };
+}

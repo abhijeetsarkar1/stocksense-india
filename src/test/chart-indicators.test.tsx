@@ -446,6 +446,33 @@ describe("Financial statements & statement-driven Pros/Cons", () => {
 
     // Switch across all 4 statements & View all 4
     fireEvent.click(screen.getByRole("tab", { name: "Profit & Loss" }));
+
+    // Toggle P&L Forecasting ON and verify E-suffixed columns, scenario controls, 3Y/5Y switch, and disclaimer
+    const forecastBtn = screen.getByTestId("toggle-pl-forecast");
+    expect(forecastBtn).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(forecastBtn);
+    expect(forecastBtn).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("pl-forecast-banner")).toBeInTheDocument();
+    expect(screen.getByTestId("pl-forecast-disclaimer")).toBeInTheDocument();
+    expect(screen.getByText("2027E")).toBeInTheDocument();
+    expect(screen.getByText("2031E")).toBeInTheDocument();
+
+    // Switch between Pessimistic and Optimistic scenarios
+    const banner = screen.getByTestId("pl-forecast-banner");
+    fireEvent.click(within(banner).getByRole("button", { name: "Pessimistic" }));
+    expect(within(banner).getByText(/Pessimistic \(Prudent\)/i)).toBeInTheDocument();
+    fireEvent.click(within(banner).getByRole("button", { name: "Optimistic" }));
+    expect(within(banner).getByText(/Optimistic \(Aggressive\)/i)).toBeInTheDocument();
+
+    // Switch to 3Y forecast horizon -> 2029E present, 2031E removed
+    fireEvent.click(within(banner).getByRole("button", { name: "3Y" }));
+    expect(screen.getByText("2029E")).toBeInTheDocument();
+    expect(screen.queryByText("2031E")).not.toBeInTheDocument();
+
+    // Toggle Forecast back OFF cleanly
+    fireEvent.click(forecastBtn);
+    expect(screen.queryByTestId("pl-forecast-disclaimer")).not.toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("tab", { name: "Balance Sheet" }));
     fireEvent.click(screen.getByRole("tab", { name: "Cash Flows" }));
     fireEvent.click(screen.getByRole("button", { name: /View all 4/i }));

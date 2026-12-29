@@ -107,7 +107,13 @@ export function HealthTab({ bundle, persona = "balanced" }: { bundle: StockBundl
       </section>
 
       {statements ? (
-        <FinancialStatementsSection statements={statements.items} meta={statements} />
+        <FinancialStatementsSection
+          statements={statements.items}
+          meta={statements}
+          stock={stock}
+          persona={persona}
+          peers={bundle.peers.items}
+        />
       ) : null}
 
       <section>

@@ -4,11 +4,12 @@ import {
   assessMetric,
   compareToBenchmark,
   computeVerdict,
+  forecastProfitAndLoss,
   metricsFor,
   peerVerdict,
   viewBrokerCall,
 } from "@/lib/analysis";
-import { getStockBundle, resolveTicker, searchStocks } from "@/lib/stock-data";
+import { buildFallbackStatements, getStockBundle, resolveTicker, searchStocks } from "@/lib/stock-data";
 
 describe("benchmark comparison", () => {
   it("is grey within 5% of the benchmark", () => {
@@ -85,5 +86,104 @@ describe("peer verdict", () => {
   it("calls out a premium price for the best returns", async () => {
     const { peers } = await getStockBundle("TCS");
     expect(peerVerdict(peers.items, "TCS", false)).toContain("highest P/E of the group and also the best ROE");
+  });
+});
+
+describe("profit and loss forecasting", () => {
+  it("trims history to 5 FYs, appends 5 E-suffixed forecast years, and preserves accounting identities", async () => {
+    const bundle = await getStockBundle("RELIANCE");
+    const stmts = bundle.statements?.items ?? buildFallbackStatements(bundle.stock);
+    const res = forecastProfitAndLoss(stmts.profitLoss, bundle.stock, {
+      persona: "balanced",
+      peers: bundle.peers.items,
+      horizonYears: 5,
+      historyYears: 5,
+    });
+    expect(res).not.toBeNull();
+    expect(res!.forecastStartIndex).toBeLessThanOrEqual(5);
+    const estPeriods = res!.table.periods.slice(res!.forecastStartIndex);
+    expect(estPeriods).toHaveLength(5);
+    for (const p of estPeriods) {
+      expect(p).toMatch(/E$/);
+    }
+    expect(res!.table.periods.every((p) => !/^TTM$/i.test(p))).toBe(true);
+
+    const rowBy = (re: RegExp) => res!.table.rows.find((r) => re.test(r.label));
+    const sales = rowBy(/^(sales|revenue)$/i)!;
+    const exp = rowBy(/^expenses$/i)!;
+    const op = rowBy(/^operating profit$/i)!;
+    const other = rowBy(/^other income$/i);
+    const intr = rowBy(/^interest$/i);
+    const dep = rowBy(/^depreciation$/i);
+    const pbt = rowBy(/^profit before tax$/i)!;
+    const tax = rowBy(/^tax\s*%$/i);
+    const np = rowBy(/^net profit$/i)!;
+
+    for (let i = res!.forecastStartIndex; i < res!.table.periods.length; i++) {
+      const s = sales.values[i]!;
+      const e = exp.values[i]!;
+      const o = op.values[i]!;
+      expect(s - e).toBeCloseTo(o, 1);
+
+      const oi = other?.values[i] ?? 0;
+      const itVal = intr?.values[i] ?? 0;
+      const dp = dep?.values[i] ?? 0;
+      expect(o + oi - itVal - dp).toBeCloseTo(pbt.values[i]!, 1);
+
+      if (pbt.values[i]! > 0 && tax) {
+        expect(pbt.values[i]! * (1 - tax.values[i]! / 100)).toBeCloseTo(np.values[i]!, 0);
+      }
+    }
+  });
+
+  it("strictly orders Pessimistic (prudent) < Balanced < Optimistic (aggressive) across projected years", async () => {
+    const bundle = await getStockBundle("TCS");
+    const stmts = bundle.statements?.items ?? buildFallbackStatements(bundle.stock);
+
+    const pess = forecastProfitAndLoss(stmts.profitLoss, bundle.stock, {
+      persona: "prudent",
+      peers: bundle.peers.items,
+      horizonYears: 5,
+    })!;
+    const bal = forecastProfitAndLoss(stmts.profitLoss, bundle.stock, {
+      persona: "balanced",
+      peers: bundle.peers.items,
+      horizonYears: 5,
+    })!;
+    const opt = forecastProfitAndLoss(stmts.profitLoss, bundle.stock, {
+      persona: "aggressive",
+      peers: bundle.peers.items,
+      horizonYears: 5,
+    })!;
+
+    const getLast = (res: typeof bal, re: RegExp) =>
+      res.table.rows.find((r) => re.test(r.label))!.values.at(-1)!;
+
+    expect(getLast(pess, /^sales$/i)).toBeLessThan(getLast(bal, /^sales$/i));
+    expect(getLast(bal, /^sales$/i)).toBeLessThan(getLast(opt, /^sales$/i));
+    expect(getLast(pess, /^net profit$/i)).toBeLessThan(getLast(bal, /^net profit$/i));
+    expect(getLast(bal, /^net profit$/i)).toBeLessThan(getLast(opt, /^net profit$/i));
+    expect(pess.assumptions.projectedSalesCagrPct).toBeLessThan(bal.assumptions.projectedSalesCagrPct);
+    expect(bal.assumptions.projectedSalesCagrPct).toBeLessThan(opt.assumptions.projectedSalesCagrPct);
+  });
+
+  it("supports bank Financing Profit waterfall and 3Y forecast horizon", async () => {
+    const bundle = await getStockBundle("HDFCBANK");
+    const stmts = bundle.statements?.items ?? buildFallbackStatements(bundle.stock);
+    const res = forecastProfitAndLoss(stmts.profitLoss, bundle.stock, {
+      persona: "balanced",
+      peers: bundle.peers.items,
+      horizonYears: 3,
+    })!;
+    const estPeriods = res.table.periods.slice(res.forecastStartIndex);
+    expect(estPeriods).toHaveLength(3);
+    expect(estPeriods.every((p) => p.endsWith("E"))).toBe(true);
+
+    const rev = res.table.rows.find((r) => /^revenue$/i.test(r.label))!;
+    const intr = res.table.rows.find((r) => /^interest$/i.test(r.label))!;
+    const exp = res.table.rows.find((r) => /^expenses$/i.test(r.label))!;
+    const fp = res.table.rows.find((r) => /^financing profit$/i.test(r.label))!;
+    const idx = res.forecastStartIndex;
+    expect(rev.values[idx]! - intr.values[idx]! - exp.values[idx]!).toBeCloseTo(fp.values[idx]!, 1);
   });
 });

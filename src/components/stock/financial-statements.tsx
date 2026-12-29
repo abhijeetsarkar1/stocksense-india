@@ -1,12 +1,32 @@
-import { useState } from "react";
-import { Building2, CalendarClock, ExternalLink, FileText, Layers, Sparkles, TrendingDown, TrendingUp } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  Building2,
+  CalendarClock,
+  ExternalLink,
+  FileText,
+  HelpCircle,
+  Layers,
+  LineChart,
+  Sparkles,
+  TrendingDown,
+  TrendingUp,
+} from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+  forecastProfitAndLoss,
+  type ForecastAssumptions,
+  type ForecastHorizon,
+  type InvestorPersona,
+} from "@/lib/analysis";
 import type {
   FinancialStatements,
+  PeerRow,
   SourceMeta,
   StatementRow,
   StatementTable,
+  Stock,
   UpcomingQuarterExpectation,
 } from "@/lib/stock-data";
 import { cn } from "@/lib/utils";
@@ -71,11 +91,203 @@ function formatCell(row: StatementRow, val: number | null): string {
 
 function splitPeriodHeader(period: string): { top: string; bottom?: string } {
   const cleaned = period.trim();
-  const match = cleaned.match(/^([A-Za-z]+)\s+(\d{4}(?:\s*\(S\))?)$/);
+  const match = cleaned.match(/^([A-Za-z]+)\s+(\d{4}E?(?:\s*\(S\))?)$/);
   if (match) {
     return { top: match[1]!, bottom: match[2]! };
   }
   return { top: cleaned };
+}
+
+function isEstimatePeriod(period: string): boolean {
+  return /\d{4}E$/i.test(period.trim());
+}
+
+const SCENARIO_OPTIONS: {
+  id: InvestorPersona;
+  label: string;
+  shortDesc: string;
+  activeClass: string;
+}[] = [
+  {
+    id: "prudent",
+    label: "Pessimistic",
+    shortDesc: "Conservative growth haircut, margin compression (-175 bps), and higher refinancing/tax drag.",
+    activeClass: "border-negative/40 bg-negative-soft text-negative",
+  },
+  {
+    id: "balanced",
+    label: "Balanced",
+    shortDesc: "Base case blending company history with industry peer medians, fading smoothly toward steady state.",
+    activeClass: "border-warning-border bg-warning-soft text-warning",
+  },
+  {
+    id: "aggressive",
+    label: "Optimistic",
+    shortDesc: "Sustained market-share momentum, operating leverage (+175 bps OPM), and steady deleveraging.",
+    activeClass: "border-positive/40 bg-positive-soft text-positive",
+  },
+];
+
+function ForecastAssumptionsBanner({
+  assumptions,
+  scenario,
+  onScenarioChange,
+  horizon,
+  onHorizonChange,
+}: {
+  assumptions: ForecastAssumptions;
+  scenario: InvestorPersona;
+  onScenarioChange: (next: InvestorPersona) => void;
+  horizon: ForecastHorizon;
+  onHorizonChange: (next: ForecastHorizon) => void;
+}) {
+  return (
+    <div
+      data-testid="pl-forecast-banner"
+      className="mb-4 rounded-xl border border-primary/25 bg-primary/[0.04] p-3.5 text-xs"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2.5 py-0.5 font-semibold text-primary">
+            <LineChart className="size-3" aria-hidden />
+            {horizon}-Year P&amp;L Forecast ({assumptions.scenarioLabel})
+          </span>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+              >
+                <HelpCircle className="size-3" aria-hidden />
+                Model logic
+              </button>
+            </TooltipTrigger>
+            <TooltipContent
+              side="top"
+              className="w-80 rounded-xl border border-border bg-popover p-3 text-left text-xs leading-relaxed text-popover-foreground shadow-xl"
+            >
+              <p className="font-semibold text-foreground">Percent-of-Sales &amp; Competitive Fade Model</p>
+              <p className="mt-1 text-muted-foreground">{assumptions.methodologyNote}</p>
+            </TooltipContent>
+          </Tooltip>
+        </div>
+
+        {/* Inline Scenario Switcher (synced with Investor Persona) + 3Y/5Y Horizon */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="inline-flex rounded-lg border bg-card p-0.5"
+            role="group"
+            aria-label="Forecast scenario"
+          >
+            {SCENARIO_OPTIONS.map((opt) => {
+              const active = scenario === opt.id;
+              return (
+                <Tooltip key={opt.id}>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      onClick={() => onScenarioChange(opt.id)}
+                      aria-pressed={active}
+                      className={cn(
+                        "rounded-md border border-transparent px-2.5 py-1 text-[11px] font-semibold transition-colors",
+                        active ? opt.activeClass : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent
+                    side="top"
+                    className="w-64 rounded-lg border border-border bg-popover p-2.5 text-left text-[11px] leading-relaxed text-popover-foreground shadow-lg"
+                  >
+                    <p className="font-semibold text-foreground">{opt.label} Outlook</p>
+                    <p className="mt-0.5 text-muted-foreground">{opt.shortDesc}</p>
+                  </TooltipContent>
+                </Tooltip>
+              );
+            })}
+          </div>
+
+          <div
+            className="inline-flex rounded-lg border bg-card p-0.5"
+            role="group"
+            aria-label="Forecast horizon"
+          >
+            {([3, 5] as ForecastHorizon[]).map((yrs) => (
+              <button
+                key={yrs}
+                type="button"
+                onClick={() => onHorizonChange(yrs)}
+                aria-pressed={horizon === yrs}
+                className={cn(
+                  "rounded-md px-2 py-1 font-mono text-[11px] font-semibold transition-colors",
+                  horizon === yrs
+                    ? "bg-primary/15 text-primary"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {yrs}Y
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Key Driver Metrics Strip */}
+      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="rounded-lg border border-border/60 bg-card/80 px-2.5 py-1.5">
+          <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
+            Sales Growth Fade
+          </span>
+          <span className="font-mono text-xs font-semibold text-foreground">
+            {assumptions.year1GrowthPct.toFixed(2)}% → {assumptions.terminalGrowthPct.toFixed(2)}%
+          </span>
+          <span className="block text-[10px] text-muted-foreground">
+            Industry median: {assumptions.industryGrowthPct.toFixed(2)}%
+          </span>
+        </div>
+
+        <div className="rounded-lg border border-border/60 bg-card/80 px-2.5 py-1.5">
+          <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
+            OPM % Trajectory
+          </span>
+          <span className="font-mono text-xs font-semibold text-foreground">
+            {assumptions.baseOpmPct.toFixed(2)}% → {assumptions.targetOpmPct.toFixed(2)}%
+          </span>
+          <span className="block text-[10px] text-muted-foreground">
+            Industry median: {assumptions.industryOpmPct.toFixed(2)}%
+          </span>
+        </div>
+
+        <div className="rounded-lg border border-border/60 bg-card/80 px-2.5 py-1.5">
+          <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
+            Projected {horizon}Y Sales CAGR
+          </span>
+          <span className="font-mono text-xs font-semibold text-primary">
+            {assumptions.projectedSalesCagrPct >= 0 ? "+" : ""}
+            {assumptions.projectedSalesCagrPct.toFixed(2)}%
+          </span>
+          <span className="block text-[10px] text-muted-foreground">
+            From {assumptions.basePeriod} actuals
+          </span>
+        </div>
+
+        <div className="rounded-lg border border-border/60 bg-card/80 px-2.5 py-1.5">
+          <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
+            Normalized Tax Rate
+          </span>
+          <span className="font-mono text-xs font-semibold text-foreground">
+            {assumptions.effectiveTaxRatePct.toFixed(2)}%
+          </span>
+          <span className="block text-[10px] text-muted-foreground">
+            {assumptions.projectedProfitCagrPct !== null
+              ? `Est. PAT CAGR: ${assumptions.projectedProfitCagrPct >= 0 ? "+" : ""}${assumptions.projectedProfitCagrPct.toFixed(2)}%`
+              : "India Sec. 115BAA anchor"}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function getLinkHostLabel(url: string): string {
@@ -156,6 +368,7 @@ function StatementCard({
   expectation,
   investorRelationsUrl,
   bseFilingsUrl,
+  forecastControls,
 }: {
   statementKey: StatementKey;
   title: string;
@@ -164,6 +377,19 @@ function StatementCard({
   expectation?: UpcomingQuarterExpectation | undefined;
   investorRelationsUrl?: string | undefined;
   bseFilingsUrl?: string | undefined;
+  forecastControls?:
+    | {
+        enabled: boolean;
+        onToggle: () => void;
+        canForecast: boolean;
+        forecastStartIndex?: number | undefined;
+        assumptions?: ForecastAssumptions | undefined;
+        scenario: InvestorPersona;
+        onScenarioChange: (next: InvestorPersona) => void;
+        horizon: ForecastHorizon;
+        onHorizonChange: (next: ForecastHorizon) => void;
+      }
+    | undefined;
 }) {
   if (!table.periods.length || !table.rows.length) {
     return (
@@ -184,6 +410,8 @@ function StatementCard({
 
   const hasStandalone = table.periods.some((p) => /\(S\)/i.test(p));
   const hasPdfLinks = Boolean(table.pdfLinks?.some((l) => l !== null));
+  const isForecastActive = Boolean(forecastControls?.enabled && forecastControls.assumptions);
+  const forecastStartIdx = isForecastActive ? (forecastControls?.forecastStartIndex ?? -1) : -1;
 
   return (
     <div className="rounded-2xl border bg-card p-4 sm:p-5">
@@ -193,6 +421,23 @@ function StatementCard({
           <p className="mt-0.5 text-xs text-muted-foreground">{subtitle}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {forecastControls?.canForecast ? (
+            <button
+              type="button"
+              data-testid="toggle-pl-forecast"
+              onClick={forecastControls.onToggle}
+              aria-pressed={forecastControls.enabled}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors",
+                forecastControls.enabled
+                  ? "border-primary bg-primary text-primary-foreground shadow-xs"
+                  : "border-primary/40 bg-primary/5 text-primary hover:bg-primary/15",
+              )}
+            >
+              <LineChart className="size-3.5" aria-hidden />
+              {forecastControls.enabled ? "Forecast: ON" : "Forecast P&L"}
+            </button>
+          ) : null}
           {investorRelationsUrl ? (
             <a
               href={investorRelationsUrl}
@@ -220,12 +465,24 @@ function StatementCard({
             </a>
           ) : null}
           <span className="text-[11px] font-medium text-muted-foreground">
-            {table.periods.length} periods
+            {isForecastActive && forecastStartIdx > 0
+              ? `${forecastStartIdx}Y actual + ${table.periods.length - forecastStartIdx}Y est.`
+              : `${table.periods.length} periods`}
           </span>
         </div>
       </div>
 
       {expectation ? <ExpectationBanner exp={expectation} /> : null}
+
+      {isForecastActive && forecastControls?.assumptions ? (
+        <ForecastAssumptionsBanner
+          assumptions={forecastControls.assumptions}
+          scenario={forecastControls.scenario}
+          onScenarioChange={forecastControls.onScenarioChange}
+          horizon={forecastControls.horizon}
+          onHorizonChange={forecastControls.onHorizonChange}
+        />
+      ) : null}
 
       <div className="overflow-x-auto rounded-xl border border-border/70">
         <Table>
@@ -234,15 +491,19 @@ function StatementCard({
               <TableHead className="sticky left-0 z-10 min-w-[185px] border-r border-border/50 bg-card text-xs font-semibold text-muted-foreground">
                 Particulars
               </TableHead>
-              {table.periods.map((period) => {
+              {table.periods.map((period, idx) => {
                 const { top, bottom } = splitPeriodHeader(period);
                 const shaded = isYoYColumn(period);
+                const isEst = isEstimatePeriod(period);
+                const isFirstEst = isForecastActive && idx === forecastStartIdx;
                 return (
                   <TableHead
                     key={period}
                     className={cn(
                       "whitespace-nowrap px-3 py-2.5 text-right font-mono text-xs font-semibold text-muted-foreground",
                       shaded && "bg-muted/45 text-foreground",
+                      isEst && "bg-primary/10 text-primary",
+                      isFirstEst && "border-l-2 border-dashed border-primary/40",
                     )}
                   >
                     <span className="block leading-tight">{top}</span>
@@ -286,12 +547,16 @@ function StatementCard({
                     const isNeg = typeof val === "number" && val < 0;
                     const isPos = typeof val === "number" && val > 0;
                     const shaded = isYoYColumn(period);
+                    const isEst = isEstimatePeriod(period);
+                    const isFirstEst = isForecastActive && idx === forecastStartIdx;
                     return (
                       <TableCell
                         key={idx}
                         className={cn(
                           "whitespace-nowrap px-3 py-2.5 text-right font-mono text-xs tabular-nums sm:text-[13px]",
                           shaded && "bg-muted/35",
+                          isEst && "bg-primary/[0.04]",
+                          isFirstEst && "border-l-2 border-dashed border-primary/35",
                           row.isHighlight && "font-bold text-foreground",
                           row.isDerived && !growth && "text-muted-foreground",
                           growth && isPos && "font-medium text-positive",
@@ -319,11 +584,18 @@ function StatementCard({
                 {table.periods.map((period, idx) => {
                   const pdfUrl = table.pdfLinks?.[idx] ?? null;
                   const shaded = isYoYColumn(period);
+                  const isEst = isEstimatePeriod(period);
+                  const isFirstEst = isForecastActive && idx === forecastStartIdx;
                   const host = pdfUrl ? getLinkHostLabel(pdfUrl) : "";
                   return (
                     <TableCell
                       key={idx}
-                      className={cn("px-3 py-2 text-right", shaded && "bg-muted/35")}
+                      className={cn(
+                        "px-3 py-2 text-right",
+                        shaded && "bg-muted/35",
+                        isEst && "bg-primary/[0.04]",
+                        isFirstEst && "border-l-2 border-dashed border-primary/35",
+                      )}
                     >
                       {pdfUrl ? (
                         <a
@@ -348,6 +620,22 @@ function StatementCard({
         </Table>
       </div>
 
+      {isForecastActive ? (
+        <div
+          data-testid="pl-forecast-disclaimer"
+          className="mt-3 flex items-start gap-2 rounded-lg border border-warning-border/70 bg-warning-soft/50 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground"
+        >
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />
+          <p>
+            <strong className="font-semibold text-foreground">Forecast Disclaimer: </strong>
+            Columns ending in <strong className="font-mono text-primary">E</strong> represent model-generated
+            projected estimates based on historical trends, industry peer benchmarks, and your selected scenario
+            (Pessimistic / Balanced / Optimistic). Treat these figures strictly as illustrative expectations—not
+            actual company earnings, management guidance, or investment advice.
+          </p>
+        </div>
+      ) : null}
+
       {hasStandalone ? (
         <p className="mt-2.5 text-[11px] text-muted-foreground">
           (S): Standalone figures, shown where consolidated figures are not available.
@@ -360,12 +648,36 @@ function StatementCard({
 export function FinancialStatementsSection({
   statements,
   meta,
+  stock,
+  persona = "balanced",
+  peers,
 }: {
   statements: FinancialStatements;
   meta: SourceMeta;
+  stock?: Stock | undefined;
+  persona?: InvestorPersona | undefined;
+  peers?: PeerRow[] | undefined;
 }) {
   const [active, setActive] = useState<StatementKey>("quarterly");
   const [showAll, setShowAll] = useState(false);
+  const [forecastEnabled, setForecastEnabled] = useState(false);
+  const [forecastScenario, setForecastScenario] = useState<InvestorPersona>(persona);
+  const [forecastHorizon, setForecastHorizon] = useState<ForecastHorizon>(5);
+
+  // Sync forecast scenario automatically whenever the user switches their global Investor Persona
+  useEffect(() => {
+    setForecastScenario(persona);
+  }, [persona]);
+
+  const plForecast = useMemo(() => {
+    if (!stock) return null;
+    return forecastProfitAndLoss(statements.profitLoss, stock, {
+      persona: forecastScenario,
+      peers,
+      horizonYears: forecastHorizon,
+      historyYears: 5,
+    });
+  }, [statements.profitLoss, stock, forecastScenario, peers, forecastHorizon]);
 
   const visibleDefs = showAll
     ? STATEMENT_META
@@ -442,18 +754,39 @@ export function FinancialStatementsSection({
         </div>
 
         <div className="space-y-5">
-          {visibleDefs.map((def) => (
-            <StatementCard
-              key={def.key}
-              statementKey={def.key}
-              title={def.label}
-              subtitle={def.subtitle}
-              table={statements[def.key]}
-              expectation={def.key === "quarterly" ? statements.upcomingExpectation : undefined}
-              investorRelationsUrl={statements.investorRelationsUrl ?? statements.companyWebsiteUrl}
-              bseFilingsUrl={statements.bseFilingsUrl}
-            />
-          ))}
+          {visibleDefs.map((def) => {
+            const isPl = def.key === "profitLoss";
+            const useForecastTable = Boolean(isPl && forecastEnabled && plForecast);
+            const tableToRender = useForecastTable && plForecast ? plForecast.table : statements[def.key];
+
+            return (
+              <StatementCard
+                key={def.key}
+                statementKey={def.key}
+                title={def.label}
+                subtitle={def.subtitle}
+                table={tableToRender}
+                expectation={def.key === "quarterly" ? statements.upcomingExpectation : undefined}
+                investorRelationsUrl={statements.investorRelationsUrl ?? statements.companyWebsiteUrl}
+                bseFilingsUrl={statements.bseFilingsUrl}
+                forecastControls={
+                  isPl
+                    ? {
+                        enabled: forecastEnabled,
+                        onToggle: () => setForecastEnabled((v) => !v),
+                        canForecast: Boolean(plForecast),
+                        forecastStartIndex: plForecast?.forecastStartIndex,
+                        assumptions: plForecast?.assumptions,
+                        scenario: forecastScenario,
+                        onScenarioChange: setForecastScenario,
+                        horizon: forecastHorizon,
+                        onHorizonChange: setForecastHorizon,
+                      }
+                    : undefined
+                }
+              />
+            );
+          })}
         </div>
       </section>
     </TooltipProvider>
