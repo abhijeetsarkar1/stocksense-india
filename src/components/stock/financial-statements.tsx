@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  BookOpen,
   Building2,
   CalendarClock,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   FileText,
   HelpCircle,
@@ -15,6 +18,7 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
+  FORECAST_SCENARIO_SPREADS,
   forecastProfitAndLoss,
   type ForecastAssumptions,
   type ForecastHorizon,
@@ -105,28 +109,29 @@ function isEstimatePeriod(period: string): boolean {
 const SCENARIO_OPTIONS: {
   id: InvestorPersona;
   label: string;
-  shortDesc: string;
   activeClass: string;
 }[] = [
   {
     id: "prudent",
     label: "Pessimistic",
-    shortDesc: "Conservative growth haircut, margin compression (-175 bps), and higher refinancing/tax drag.",
     activeClass: "border-negative/40 bg-negative-soft text-negative",
   },
   {
     id: "balanced",
     label: "Balanced",
-    shortDesc: "Base case blending company history with industry peer medians, fading smoothly toward steady state.",
     activeClass: "border-warning-border bg-warning-soft text-warning",
   },
   {
     id: "aggressive",
     label: "Optimistic",
-    shortDesc: "Sustained market-share momentum, operating leverage (+175 bps OPM), and steady deleveraging.",
     activeClass: "border-positive/40 bg-positive-soft text-positive",
   },
 ];
+
+function fmtBps(bps: number): string {
+  if (bps === 0) return "0 bps (base)";
+  return `${bps > 0 ? "+" : ""}${bps} bps`;
+}
 
 function ForecastAssumptionsBanner({
   assumptions,
@@ -166,13 +171,13 @@ function ForecastAssumptionsBanner({
               side="top"
               className="w-80 rounded-xl border border-border bg-popover p-3 text-left text-xs leading-relaxed text-popover-foreground shadow-xl"
             >
-              <p className="font-semibold text-foreground">Percent-of-Sales &amp; Competitive Fade Model</p>
+              <p className="font-semibold text-foreground">Percent-of-Sales &amp; Competitive Mean Reversion</p>
               <p className="mt-1 text-muted-foreground">{assumptions.methodologyNote}</p>
             </TooltipContent>
           </Tooltip>
         </div>
 
-        {/* Inline Scenario Switcher (synced with Investor Persona) + 3Y/5Y Horizon */}
+        {/* Inline Scenario Switcher + Live Assumed Revenue CAGR & Target OPM + 3Y/5Y Horizon */}
         <div className="flex flex-wrap items-center gap-2">
           <div
             className="inline-flex rounded-lg border bg-card p-0.5"
@@ -181,6 +186,7 @@ function ForecastAssumptionsBanner({
           >
             {SCENARIO_OPTIONS.map((opt) => {
               const active = scenario === opt.id;
+              const spreadInfo = FORECAST_SCENARIO_SPREADS[opt.id];
               return (
                 <Tooltip key={opt.id}>
                   <TooltipTrigger asChild>
@@ -200,12 +206,33 @@ function ForecastAssumptionsBanner({
                     side="top"
                     className="w-64 rounded-lg border border-border bg-popover p-2.5 text-left text-[11px] leading-relaxed text-popover-foreground shadow-lg"
                   >
-                    <p className="font-semibold text-foreground">{opt.label} Outlook</p>
-                    <p className="mt-0.5 text-muted-foreground">{opt.shortDesc}</p>
+                    <p className="font-semibold text-foreground">{spreadInfo.label}</p>
+                    <p className="mt-0.5 text-muted-foreground">{spreadInfo.rationale}</p>
                   </TooltipContent>
                 </Tooltip>
               );
             })}
+          </div>
+
+          {/* Active Scenario's Assumed Revenue CAGR % and Target Operating Margin % right next to toggle */}
+          <div
+            data-testid="scenario-active-drivers"
+            className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-card px-2.5 py-1 font-mono text-[11px]"
+          >
+            <span className="text-muted-foreground">
+              Rev CAGR:{" "}
+              <strong className="text-foreground">
+                {assumptions.projectedSalesCagrPct >= 0 ? "+" : ""}
+                {assumptions.projectedSalesCagrPct.toFixed(2)}%
+              </strong>
+            </span>
+            <span className="text-border" aria-hidden>
+              |
+            </span>
+            <span className="text-muted-foreground">
+              Target {assumptions.isBankModel ? "Margin" : "OPM"}:{" "}
+              <strong className="text-foreground">{assumptions.targetOpmPct.toFixed(2)}%</strong>
+            </span>
           </div>
 
           <div
@@ -243,19 +270,19 @@ function ForecastAssumptionsBanner({
             {assumptions.year1GrowthPct.toFixed(2)}% → {assumptions.terminalGrowthPct.toFixed(2)}%
           </span>
           <span className="block text-[10px] text-muted-foreground">
-            Industry median: {assumptions.industryGrowthPct.toFixed(2)}%
+            Spread: {fmtBps(assumptions.revGrowthSpreadBps)} · Sector: {assumptions.industryGrowthPct.toFixed(2)}%
           </span>
         </div>
 
         <div className="rounded-lg border border-border/60 bg-card/80 px-2.5 py-1.5">
           <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
-            OPM % Trajectory
+            {assumptions.isBankModel ? "Financing Margin %" : "OPM % Trajectory"}
           </span>
           <span className="font-mono text-xs font-semibold text-foreground">
             {assumptions.baseOpmPct.toFixed(2)}% → {assumptions.targetOpmPct.toFixed(2)}%
           </span>
           <span className="block text-[10px] text-muted-foreground">
-            Industry median: {assumptions.industryOpmPct.toFixed(2)}%
+            Spread: {fmtBps(assumptions.opmSpreadBps)} · Sector: {assumptions.industryOpmPct.toFixed(2)}%
           </span>
         </div>
 
@@ -268,13 +295,13 @@ function ForecastAssumptionsBanner({
             {assumptions.projectedSalesCagrPct.toFixed(2)}%
           </span>
           <span className="block text-[10px] text-muted-foreground">
-            From {assumptions.basePeriod} actuals
+            Target Net Margin: {assumptions.targetNetMarginPct.toFixed(2)}%
           </span>
         </div>
 
         <div className="rounded-lg border border-border/60 bg-card/80 px-2.5 py-1.5">
           <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
-            Normalized Tax Rate
+            Effective Tax Rate
           </span>
           <span className="font-mono text-xs font-semibold text-foreground">
             {assumptions.effectiveTaxRatePct.toFixed(2)}%
@@ -282,10 +309,133 @@ function ForecastAssumptionsBanner({
           <span className="block text-[10px] text-muted-foreground">
             {assumptions.projectedProfitCagrPct !== null
               ? `Est. PAT CAGR: ${assumptions.projectedProfitCagrPct >= 0 ? "+" : ""}${assumptions.projectedProfitCagrPct.toFixed(2)}%`
-              : "India Sec. 115BAA anchor"}
+              : "India Sec. 115BAA (~25.17%)"}
           </span>
         </div>
       </div>
+    </div>
+  );
+}
+
+function ForecastAssumptionsCard({ assumptions }: { assumptions: ForecastAssumptions }) {
+  const [expanded, setExpanded] = useState(true);
+
+  return (
+    <div
+      data-testid="pl-forecast-assumptions-card"
+      className="mt-4 rounded-xl border border-border/80 bg-muted/20 text-xs"
+    >
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        aria-expanded={expanded}
+        className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-muted/35"
+      >
+        <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+          <BookOpen className="size-3.5 text-primary" aria-hidden />
+          Forecast Assumptions &amp; Methodology
+          <span className="rounded-md bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-primary">
+            {assumptions.scenarioLabel}
+          </span>
+        </span>
+        {expanded ? (
+          <ChevronUp className="size-4 text-muted-foreground" aria-hidden />
+        ) : (
+          <ChevronDown className="size-4 text-muted-foreground" aria-hidden />
+        )}
+      </button>
+
+      {expanded ? (
+        <div className="space-y-3 border-t border-border/60 px-3.5 py-3">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Valuation &amp; Projection Method
+            </p>
+            <p className="mt-1 leading-relaxed text-foreground/90">{assumptions.methodologyNote}</p>
+          </div>
+
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Live Driver Inputs Used ({assumptions.basePeriod} Base → {assumptions.horizonYears}Y Horizon)
+            </p>
+            <dl className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="rounded-lg border border-border/60 bg-card px-2.5 py-2">
+                <dt className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                  Year-1 &amp; Terminal Revenue Growth
+                </dt>
+                <dd className="mt-0.5 font-mono font-semibold text-foreground">
+                  {assumptions.year1GrowthPct.toFixed(2)}% → {assumptions.terminalGrowthPct.toFixed(2)}%
+                </dd>
+                <dd className="text-[10px] text-muted-foreground">
+                  Company 3Y: {assumptions.companyHistGrowthPct.toFixed(2)}% · Sector: {assumptions.industryGrowthPct.toFixed(2)}% ({fmtBps(assumptions.revGrowthSpreadBps)})
+                </dd>
+              </div>
+
+              <div className="rounded-lg border border-border/60 bg-card px-2.5 py-2">
+                <dt className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                  Target {assumptions.isBankModel ? "Financing Margin" : "Operating Margin (OPM)"}
+                </dt>
+                <dd className="mt-0.5 font-mono font-semibold text-foreground">
+                  {assumptions.targetOpmPct.toFixed(2)}% (from {assumptions.baseOpmPct.toFixed(2)}%)
+                </dd>
+                <dd className="text-[10px] text-muted-foreground">
+                  Sector median: {assumptions.industryOpmPct.toFixed(2)}% ({fmtBps(assumptions.opmSpreadBps)})
+                </dd>
+              </div>
+
+              <div className="rounded-lg border border-border/60 bg-card px-2.5 py-2">
+                <dt className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                  D&amp;A % of Sales
+                </dt>
+                <dd className="mt-0.5 font-mono font-semibold text-foreground">
+                  {assumptions.daToSalesPct.toFixed(2)}%
+                </dd>
+                <dd className="text-[10px] text-muted-foreground">{assumptions.daSourceNote}</dd>
+              </div>
+
+              <div className="rounded-lg border border-border/60 bg-card px-2.5 py-2">
+                <dt className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                  Interest Expense Assumption
+                </dt>
+                <dd className="mt-0.5 text-[11px] font-medium text-foreground">
+                  {assumptions.interestAssumptionNote}
+                </dd>
+              </div>
+
+              <div className="rounded-lg border border-border/60 bg-card px-2.5 py-2">
+                <dt className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                  Corporate Tax Rate
+                </dt>
+                <dd className="mt-0.5 font-mono font-semibold text-foreground">
+                  {assumptions.effectiveTaxRatePct.toFixed(2)}%
+                </dd>
+                <dd className="text-[10px] text-muted-foreground">
+                  India Sec. 115BAA (~25.17% benchmark, bounded 20%–30%; 0% if EBT ≤ 0)
+                </dd>
+              </div>
+
+              <div className="rounded-lg border border-border/60 bg-card px-2.5 py-2">
+                <dt className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                  Implied Year-{assumptions.horizonYears} Net Profit Margin
+                </dt>
+                <dd className="mt-0.5 font-mono font-semibold text-foreground">
+                  {assumptions.targetNetMarginPct.toFixed(2)}%
+                </dd>
+                <dd className="text-[10px] text-muted-foreground">
+                  PAT ÷ Revenue (constant diluted share count)
+                </dd>
+              </div>
+            </dl>
+          </div>
+
+          <div className="rounded-lg border border-border/60 bg-card/70 px-2.5 py-2">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Key Modeling Limitations
+            </p>
+            <p className="mt-0.5 leading-relaxed text-muted-foreground">{assumptions.limitationsNote}</p>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -619,6 +769,10 @@ function StatementCard({
           </TableBody>
         </Table>
       </div>
+
+      {isForecastActive && forecastControls?.assumptions ? (
+        <ForecastAssumptionsCard assumptions={forecastControls.assumptions} />
+      ) : null}
 
       {isForecastActive ? (
         <div
