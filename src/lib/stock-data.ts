@@ -1,5 +1,10 @@
 import { createServerFn } from "@tanstack/react-start";
 import { createClient } from "@supabase/supabase-js";
+import {
+  CURATED_PEER_FALLBACKS,
+  FALLBACK_PEER_SEEDS,
+  normalizeParentSector,
+} from "../data/peerFallbacks";
 import { computeVerdict } from "./analysis";
 import {
   buildEducationalGttPlan,
@@ -160,11 +165,18 @@ export interface BrokerCall {
 }
 export type SyncStatus = "updated" | "no_new_data" | "fallback";
 
+export type PeerResolutionTier =
+  | "sub-industry"
+  | "sector-widened"
+  | "screener-fallback"
+  | "curated-fallback";
+
 export interface SourceMeta {
   source: string;
   asOf: string;
   checkedAt?: string;
   syncStatus?: SyncStatus;
+  peerTier?: PeerResolutionTier | undefined;
 }
 
 export interface Sourced<T> extends SourceMeta {
@@ -657,6 +669,24 @@ const OTHER_PEERS: Record<string, PeerRow> = {
   DLF: peer("DLF", "DLF Ltd", { marketCapCr: 188000, price: 760.0, pe: 58.2, pb: 4.6, roe: 7.8, roce: 8.6, debtEquity: 0.12, growth3: 9.4, opm: 31.2 }),
   INDIGO: peer("INDIGO", "InterGlobe Aviation (IndiGo)", { marketCapCr: 192000, price: 4970.0, pe: 24.8, pb: 26.4, roe: 68.0, roce: 24.5, debtEquity: 6.4, growth3: 24.6, opm: 22.8 }),
 };
+
+// Merge Tier 3 curated monopoly/niche peer baseline seeds into OTHER_PEERS
+for (const [sym, seed] of Object.entries(FALLBACK_PEER_SEEDS)) {
+  if (!OTHER_PEERS[sym]) {
+    const metrics: Partial<Record<PeerMetricKey, number>> = {
+      marketCapCr: seed.marketCapCr,
+      price: seed.price,
+    };
+    if (typeof seed.pe === "number") metrics.pe = seed.pe;
+    if (typeof seed.pb === "number") metrics.pb = seed.pb;
+    if (typeof seed.roe === "number") metrics.roe = seed.roe;
+    if (typeof seed.roce === "number") metrics.roce = seed.roce;
+    if (typeof seed.debtEquity === "number") metrics.debtEquity = seed.debtEquity;
+    if (typeof seed.growth3 === "number") metrics.growth3 = seed.growth3;
+    if (typeof seed.opm === "number") metrics.opm = seed.opm;
+    OTHER_PEERS[sym] = peer(seed.ticker, seed.name, metrics);
+  }
+}
 
 const PEER_SETS: Record<string, string[]> = {
   RELIANCE: ["ONGC", "IOC", "BPCL"],
@@ -1241,15 +1271,42 @@ function buildFallbackBundle(rawTicker: string): StockBundle {
   const clean = EXTRA_TICKER_ALIASES[raw] ?? raw;
   const base = SAMPLE_STOCKS[clean];
   const industryGroup = getIndustryForTicker(clean);
+  const curatedFallback = CURATED_PEER_FALLBACKS[clean];
   const knownPeer = OTHER_PEERS[clean];
-  const peerTickers = getClusterPeerTickers(clean);
-  const peers = peerTickers
+  const clusterTickers = getClusterPeerTickers(clean);
+  const targetMcap = base?.marketCapCr ?? knownPeer?.marketCapCr ?? 50000;
+
+  let peerTier: PeerResolutionTier = "sub-industry";
+  let peerTickers = [...clusterTickers];
+
+  // Tier 1 / Tier 3 fallback inside fallback bundle when sub-industry has < 3 peers
+  if (peerTickers.length < 3) {
+    if (curatedFallback) {
+      peerTickers = [...new Set([...peerTickers, ...curatedFallback.peers.filter((s) => s !== clean)])];
+      peerTier = "curated-fallback";
+    } else {
+      const parentSector = normalizeParentSector(industryGroup?.sector);
+      if (parentSector) {
+        const widened = getParentSectorPeerTickers(clean, parentSector);
+        if (widened.length > 0) {
+          peerTickers = [...new Set([...peerTickers, ...widened])];
+          peerTier = "sector-widened";
+        }
+      }
+    }
+  }
+
+  let peers = peerTickers
     .flatMap((symbol) => {
       if (SAMPLE_STOCKS[symbol]) return [finalizePeerRow(toPeerRow(SAMPLE_STOCKS[symbol]!))];
       const row = OTHER_PEERS[symbol];
       return row ? [finalizePeerRow(row)] : [];
     })
     .filter(isPeerRowPopulated);
+
+  if (peerTier === "sector-widened") {
+    peers = rankPeersByMarketCap(peers, targetMcap, 6);
+  }
 
   const isBank = base
     ? base.isBank
@@ -1258,12 +1315,12 @@ function buildFallbackBundle(rawTicker: string): StockBundle {
       industryGroup?.id !== "insurtech-insurance";
 
   const stock: Stock = base
-    ? { ...base, industry: industryGroup?.label, isLive: false }
+    ? { ...base, industry: industryGroup?.label ?? curatedFallback?.sectorLabel, isLive: false }
     : {
         ticker: clean,
         name: knownPeer?.name ?? clean,
-        sector: industryGroup?.sector ?? "Indian Equities (NSE)",
-        industry: industryGroup?.label,
+        sector: industryGroup?.sector ?? curatedFallback?.parentSector ?? "Indian Equities (NSE)",
+        industry: industryGroup?.label ?? curatedFallback?.sectorLabel,
         isBank,
         aliases: [],
         price: knownPeer?.price ?? 1000,
@@ -1307,9 +1364,17 @@ function buildFallbackBundle(rawTicker: string): StockBundle {
       items: fallbackStatements,
     },
     peers: {
-      source: industryGroup ? `${industryGroup.label} peers` : "Peer benchmark set",
+      source:
+        peerTier === "curated-fallback"
+          ? `${curatedFallback?.sectorLabel ?? stock.sector} · Curated peers`
+          : peerTier === "sector-widened"
+            ? `${stock.sector} · Sector peers`
+            : industryGroup
+              ? `${industryGroup.label} peers`
+              : "Peer benchmark set",
       asOf: DATA_AS_OF,
       syncStatus: "fallback",
+      peerTier,
       items: [finalizePeerRow(toPeerRow(stock)), ...peers],
     },
     news: { source: "Curated market digest", asOf: "2026-12-23", syncStatus: "fallback", items: SAMPLE_NEWS[clean] ?? [] },
@@ -1634,6 +1699,7 @@ function decodeHtmlEntities(text: string): string {
 interface LivePeersResult {
   source: string;
   industry?: string | undefined;
+  peerTier: PeerResolutionTier;
   items: PeerRow[];
 }
 
@@ -1643,6 +1709,7 @@ interface ScreenerCompanyData {
   name?: string | undefined;
   sector?: string | undefined;
   industry?: string | undefined;
+  inlinePeersHtml?: string | undefined;
   marketCapCr?: number | undefined;
   price?: number | undefined;
   pe?: number | undefined;
@@ -2798,6 +2865,7 @@ async function fetchScreenerCompanyData(
     name,
     sector,
     industry,
+    inlinePeersHtml: extractSectionHtml(pageHtml, "peers") || undefined,
     marketCapCr,
     price,
     pe,
@@ -3370,17 +3438,168 @@ async function hydrateIncompletePeers(rows: PeerRow[]): Promise<PeerRow[]> {
     .filter(isPeerRowPopulated);
 }
 
+const SCREENER_PEER_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const SCREENER_PEER_CACHE = new Map<string, { expiresAt: number; result: LivePeersResult }>();
+
 /**
- * Tier 1 Live Peer Discovery: Screener.in public peer comparison table,
- * filtered through the strict same-industry verification gate, merged symmetrically
- * with ALL same-industry peers (no 5-6 cap), and fully hydrated.
+ * Ranks candidate peer rows by logarithmic closeness to the target stock's market cap
+ * so large-cap leaders (e.g. ₹2.15L Cr HINDZINC) are matched with large-cap sector peers.
+ */
+export function rankPeersByMarketCap(
+  rows: PeerRow[],
+  targetMarketCapCr: number,
+  limit = 6,
+): PeerRow[] {
+  const safeTarget = Math.max(targetMarketCapCr || 50_000, 1);
+  return [...rows]
+    .sort((a, b) => {
+      const am = a.marketCapCr && a.marketCapCr > 0 ? a.marketCapCr : null;
+      const bm = b.marketCapCr && b.marketCapCr > 0 ? b.marketCapCr : null;
+      if (am === null && bm === null) return 0;
+      if (am === null) return 1;
+      if (bm === null) return -1;
+      const da = Math.abs(Math.log(am / safeTarget));
+      const db = Math.abs(Math.log(bm / safeTarget));
+      return da - db;
+    })
+    .slice(0, limit);
+}
+
+/** Returns all curated taxonomy tickers belonging to a normalized parent sector. */
+function getParentSectorPeerTickers(targetTicker: string, parentSector: string): string[] {
+  const clean = EXTRA_TICKER_ALIASES[normalise(targetTicker)] ?? normalise(targetTicker);
+  const normParent = normalizeParentSector(parentSector);
+  if (!normParent) return [];
+
+  const out: string[] = [];
+  const seen = new Set<string>([clean]);
+  for (const group of INDUSTRY_GROUPS) {
+    if (normalizeParentSector(group.sector) !== normParent) continue;
+    for (const t of group.tickers) {
+      if (!seen.has(t)) {
+        seen.add(t);
+        out.push(t);
+      }
+    }
+  }
+  return out;
+}
+
+/** Parses Screener.in peer table HTML (either `/api/company/{id}/peers/` or `<section id="peers">`). */
+export function parseScreenerPeersHtml(
+  ticker: string,
+  html: string,
+  options?: { allowWidenedPeers?: boolean },
+): PeerRow[] {
+  if (!html) return [];
+
+  const headerRowMatch = html.match(/<tr[^>]*>([\s\S]*?)<\/tr>/i);
+  const headers: string[] = [];
+  if (headerRowMatch?.[1]) {
+    for (const th of headerRowMatch[1].matchAll(/<th[^>]*>([\s\S]*?)<\/th>/gi)) {
+      headers.push(decodeHtmlEntities((th[1] ?? "").replace(/<[^>]+>/g, "")).toLowerCase());
+    }
+  }
+
+  const colMap: Partial<Record<number, PeerMetricKey>> = {};
+  headers.forEach((h, idx) => {
+    if (h.includes("cmp")) colMap[idx] = "price";
+    else if (h === "p/e" || h.startsWith("p/e")) colMap[idx] = "pe";
+    else if (h.includes("mar cap")) colMap[idx] = "marketCapCr";
+    else if (h.includes("roce")) colMap[idx] = "roce";
+    else if (h.includes("roe")) colMap[idx] = "roe";
+    else if (h.includes("p/b") || h.includes("book")) colMap[idx] = "pb";
+    else if (h.includes("sales var") || h.includes("sales growth")) colMap[idx] = "growth3";
+    else if (h.includes("opm")) colMap[idx] = "opm";
+    else if (h.includes("gnpa")) colMap[idx] = "gnpa";
+    else if (h.includes("nim")) colMap[idx] = "nim";
+    else if (h.includes("roa")) colMap[idx] = "roa";
+  });
+
+  const rows: PeerRow[] = [];
+  const seen = new Set<string>([ticker]);
+  const strictTarget = Boolean(getIndustryForTicker(ticker)?.strictTaxonomy);
+
+  // 1. Standard table rows (from `/api/company/{id}/peers/` or rendered `<table>`)
+  for (const trMatch of html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)) {
+    const trInner = trMatch[1] ?? "";
+    const linkMatch = trInner.match(/<a[^>]+href=["']\/company\/([^/"']+)\/?[^"']*["'][^>]*>([\s\S]*?)<\/a>/i);
+    if (!linkMatch?.[1]) continue;
+
+    const rawSym = normalise(linkMatch[1]);
+    if (!rawSym || /^\d+$/.test(rawSym)) continue;
+    const peerTicker = EXTRA_TICKER_ALIASES[rawSym] ?? rawSym;
+    if (!peerTicker || seen.has(peerTicker)) continue;
+
+    if (strictTarget && !isPeerInSameIndustry(ticker, peerTicker, { source: "screener" })) continue;
+    if (!options?.allowWidenedPeers && !isPeerInSameIndustry(ticker, peerTicker, { source: "screener" })) continue;
+
+    seen.add(peerTicker);
+    const peerName = decodeHtmlEntities((linkMatch[2] ?? "").replace(/<[^>]+>/g, "")) || peerTicker;
+    const cells = [...trInner.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map((m) => m[1] ?? "");
+
+    const base = SAMPLE_STOCKS[peerTicker]
+      ? toPeerRow(SAMPLE_STOCKS[peerTicker]!)
+      : OTHER_PEERS[peerTicker] ?? peer(peerTicker, peerName, {});
+    const parsed: PeerRow = { ...base, ticker: peerTicker, name: peerName };
+
+    cells.forEach((cellHtml, idx) => {
+      const key = colMap[idx];
+      if (!key) return;
+      const val = parseNumCell(cellHtml);
+      if (val !== null) {
+        parsed[key] = key === "marketCapCr" ? Math.round(val) : val;
+      }
+    });
+
+    rows.push(finalizePeerRow(parsed));
+    if (rows.length >= 20) break;
+  }
+
+  // 2. Fallback: extract any `/company/{SYMBOL}/` anchor links directly from `<section id="peers">`
+  if (rows.length < 3) {
+    for (const aMatch of html.matchAll(
+      /<a[^>]+href=["']\/company\/([^/"']+)\/?[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi,
+    )) {
+      const rawSym = normalise(aMatch[1] ?? "");
+      if (!rawSym || /^\d+$/.test(rawSym)) continue;
+      const peerTicker = EXTRA_TICKER_ALIASES[rawSym] ?? rawSym;
+      if (!peerTicker || seen.has(peerTicker)) continue;
+      if (strictTarget && !isPeerInSameIndustry(ticker, peerTicker, { source: "screener" })) continue;
+      if (!options?.allowWidenedPeers && !isPeerInSameIndustry(ticker, peerTicker, { source: "screener" })) continue;
+
+      seen.add(peerTicker);
+      const peerName = decodeHtmlEntities((aMatch[2] ?? "").replace(/<[^>]+>/g, "")) || peerTicker;
+      const base = SAMPLE_STOCKS[peerTicker]
+        ? toPeerRow(SAMPLE_STOCKS[peerTicker]!)
+        : OTHER_PEERS[peerTicker] ?? peer(peerTicker, peerName, {});
+      rows.push(finalizePeerRow({ ...base, ticker: peerTicker, name: peerName }));
+      if (rows.length >= 10) break;
+    }
+  }
+
+  return rows;
+}
+
+/**
+ * Tier 2 Server-Side Screener.in Peer Fallback (24-hour in-memory TTL cache):
+ * Fetches `/api/company/{warehouseId}/peers/` AND parses inline `<section id="peers">` HTML
+ * from `https://www.screener.in/company/{TICKER}/`, mapping slugs to NSE tickers.
  */
 async function fetchScreenerPeers(
   ticker: string,
   prefetched?: ScreenerCompanyData | null,
+  options?: { allowWidenedPeers?: boolean },
 ): Promise<LivePeersResult | null> {
+  const cached = SCREENER_PEER_CACHE.get(ticker);
+  if (cached && cached.expiresAt > Date.now() && cached.result.items.length > 0) {
+    return cached.result;
+  }
+
   const companyData = prefetched ?? (await fetchScreenerCompanyData(ticker));
   if (!companyData?.warehouseId) return null;
+
+  let rows: PeerRow[] = [];
 
   try {
     const peerRes = await fetch(`https://www.screener.in/api/company/${companyData.warehouseId}/peers/`, {
@@ -3389,148 +3608,127 @@ async function fetchScreenerPeers(
         Referer: companyData.refererUrl,
         "X-Requested-With": "XMLHttpRequest",
       },
-      signal: AbortSignal.timeout(5500),
+      signal: AbortSignal.timeout(6000),
     });
-    if (!peerRes.ok) return null;
-    const html = await peerRes.text();
-
-    // Parse header columns dynamically
-    const headerRowMatch = html.match(/<tr[^>]*>([\s\S]*?)<\/tr>/i);
-    const headers: string[] = [];
-    if (headerRowMatch?.[1]) {
-      for (const th of headerRowMatch[1].matchAll(/<th[^>]*>([\s\S]*?)<\/th>/gi)) {
-        headers.push(decodeHtmlEntities((th[1] ?? "").replace(/<[^>]+>/g, "")).toLowerCase());
-      }
-    }
-
-    const colMap: Partial<Record<number, PeerMetricKey>> = {};
-    headers.forEach((h, idx) => {
-      if (h.includes("cmp")) colMap[idx] = "price";
-      else if (h === "p/e" || h.startsWith("p/e")) colMap[idx] = "pe";
-      else if (h.includes("mar cap")) colMap[idx] = "marketCapCr";
-      else if (h.includes("roce")) colMap[idx] = "roce";
-      else if (h.includes("roe")) colMap[idx] = "roe";
-      else if (h.includes("p/b") || h.includes("book")) colMap[idx] = "pb";
-      else if (h.includes("sales var") || h.includes("sales growth")) colMap[idx] = "growth3";
-      else if (h.includes("opm")) colMap[idx] = "opm";
-      else if (h.includes("gnpa")) colMap[idx] = "gnpa";
-      else if (h.includes("nim")) colMap[idx] = "nim";
-      else if (h.includes("roa")) colMap[idx] = "roa";
-    });
-
-    const rows: PeerRow[] = [];
-    const seen = new Set<string>([ticker]);
-
-    for (const trMatch of html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)) {
-      const trInner = trMatch[1] ?? "";
-      const linkMatch = trInner.match(/<a[^>]+href=["']\/company\/([^/"']+)\/?[^"']*["'][^>]*>([\s\S]*?)<\/a>/i);
-      if (!linkMatch?.[1]) continue;
-
-      const rawSym = normalise(linkMatch[1]);
-      const peerTicker = EXTRA_TICKER_ALIASES[rawSym] ?? rawSym;
-      if (!peerTicker || seen.has(peerTicker)) continue;
-
-      // Enforce strict same-industry verification (filters out e.g. Nykaa/Paytm/FirstCry from Eternal)
-      if (!isPeerInSameIndustry(ticker, peerTicker, { source: "screener" })) continue;
-
-      seen.add(peerTicker);
-
-      const peerName = decodeHtmlEntities((linkMatch[2] ?? "").replace(/<[^>]+>/g, "")) || peerTicker;
-      const cells = [...trInner.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map((m) => m[1] ?? "");
-
-      const base = SAMPLE_STOCKS[peerTicker]
-        ? toPeerRow(SAMPLE_STOCKS[peerTicker]!)
-        : OTHER_PEERS[peerTicker] ?? peer(peerTicker, peerName, {});
-
-      const parsed: PeerRow = { ...base, ticker: peerTicker, name: peerName };
-
-      cells.forEach((cellHtml, idx) => {
-        const key = colMap[idx];
-        if (!key) return;
-        const val = parseNumCell(cellHtml);
-        if (val !== null) {
-          parsed[key] = key === "marketCapCr" ? Math.round(val) : val;
-        }
-      });
-
-      rows.push(finalizePeerRow(parsed));
-      if (rows.length >= 20) break;
-    }
-
-    // Merge ALL remaining symmetric same-industry peers (so SWIGGY <-> JUBLFOOD <-> ETERNAL <-> BARBEQUE always match!)
-    for (const extra of getClusterPeerTickers(ticker)) {
-      if (seen.has(extra)) continue;
-      seen.add(extra);
-      const base = SAMPLE_STOCKS[extra]
-        ? toPeerRow(SAMPLE_STOCKS[extra]!)
-        : OTHER_PEERS[extra] ?? peer(extra, extra, {});
-      rows.push(base);
-    }
-
-    const hydrated = await hydrateIncompletePeers(rows);
-    if (hydrated.length > 0) {
-      const industryGroup = getIndustryForTicker(ticker);
-      return {
-        source: "Screener.in Peers (Industry Verified)",
-        industry: industryGroup?.label ?? companyData.industry,
-        items: hydrated,
-      };
+    if (peerRes.ok) {
+      const apiHtml = await peerRes.text();
+      rows = parseScreenerPeersHtml(ticker, apiHtml, options);
     }
   } catch {
-    // Fall through to Yahoo / Industry Cluster peer discovery
+    // Fall through to inline #peers HTML extraction
+  }
+
+  // Fallback to inline `<section id="peers">` HTML already fetched from screener.in/company/{TICKER}/
+  if (rows.length < 3 && companyData.inlinePeersHtml) {
+    const inlineRows = parseScreenerPeersHtml(ticker, companyData.inlinePeersHtml, options);
+    const seen = new Set(rows.map((r) => r.ticker));
+    for (const r of inlineRows) {
+      if (!seen.has(r.ticker)) {
+        seen.add(r.ticker);
+        rows.push(r);
+      }
+    }
+  }
+
+  // Merge symmetric same-industry peers if the ticker belongs to a curated taxonomy cluster
+  const seen = new Set(rows.map((r) => r.ticker));
+  for (const extra of getClusterPeerTickers(ticker)) {
+    if (seen.has(extra)) continue;
+    seen.add(extra);
+    const base = SAMPLE_STOCKS[extra]
+      ? toPeerRow(SAMPLE_STOCKS[extra]!)
+      : OTHER_PEERS[extra] ?? peer(extra, extra, {});
+    rows.push(base);
+  }
+
+  const hydrated = await hydrateIncompletePeers(rows);
+  if (hydrated.length > 0) {
+    const industryGroup = getIndustryForTicker(ticker);
+    const result: LivePeersResult = {
+      source: options?.allowWidenedPeers
+        ? "Sector & Screener.in peers"
+        : "Screener.in Peers (Industry Verified)",
+      industry: industryGroup?.label ?? companyData.industry,
+      peerTier: options?.allowWidenedPeers ? "screener-fallback" : "sub-industry",
+      items: hydrated,
+    };
+    if (SCREENER_PEER_CACHE.size >= 200) {
+      const oldestKey = SCREENER_PEER_CACHE.keys().next().value;
+      if (oldestKey) SCREENER_PEER_CACHE.delete(oldestKey);
+    }
+    SCREENER_PEER_CACHE.set(ticker, { expiresAt: Date.now() + SCREENER_PEER_CACHE_TTL_MS, result });
+    return result;
   }
 
   return null;
 }
 
 /**
- * Tier 2 Live Peer Discovery: Full Symmetric Same-Industry Clusters + Industry-Verified Yahoo Recommendations
- * enriched with live Yahoo quotes & parallel Screener hydration.
+ * Tier 1 Live Peer Discovery: Exact Sub-Industry Match + Automatic Parent-Sector Widening
+ * (ranked by closest Market Cap to the target stock whenever < 3 sub-industry peers exist).
  */
-async function fetchYahooPeers(ticker: string): Promise<LivePeersResult | null> {
+async function fetchYahooPeers(
+  ticker: string,
+  context?: { sector?: string | undefined; industry?: string | undefined; marketCapCr?: number | undefined },
+): Promise<LivePeersResult | null> {
   const industryGroup = getIndustryForTicker(ticker);
   const clusterTickers = getClusterPeerTickers(ticker);
   const verifiedSet = new Set<string>(clusterTickers);
   const unverifiedRecs: string[] = [];
+  const hosts = ["https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com"];
 
   if (verifiedSet.size < 4 && !industryGroup?.strictTaxonomy) {
-    for (const sym of [`${ticker}.NS`, `${ticker}.BO`]) {
-      try {
-        const res = await fetch(
-          `https://query2.finance.yahoo.com/v6/finance/recommendationsbysymbol/${encodeURIComponent(sym)}`,
-          { headers: YAHOO_HEADERS, signal: AbortSignal.timeout(4500) },
-        );
-        if (!res.ok) continue;
-        const json = await res.json();
-        const recs: Array<{ symbol?: string }> = json?.finance?.result?.[0]?.recommendedSymbols ?? [];
-        for (const r of recs) {
-          if (!r.symbol || (!r.symbol.endsWith(".NS") && !r.symbol.endsWith(".BO"))) continue;
-          const clean = normalise(r.symbol.replace(/\.(NS|BO)$/i, ""));
-          const mapped = EXTRA_TICKER_ALIASES[clean] ?? clean;
-          if (!mapped || mapped === ticker || verifiedSet.has(mapped)) continue;
-          const candGroup = getIndustryForTicker(mapped);
-          if (industryGroup && candGroup) {
-            if (isPeerInSameIndustry(ticker, mapped, { source: "yahoo" })) {
-              verifiedSet.add(mapped);
+    outer: for (const sym of [`${ticker}.NS`, `${ticker}.BO`]) {
+      for (const host of hosts) {
+        try {
+          const res = await fetch(
+            `${host}/v6/finance/recommendationsbysymbol/${encodeURIComponent(sym)}`,
+            { headers: YAHOO_HEADERS, signal: AbortSignal.timeout(5000) },
+          );
+          if (!res.ok) continue;
+          const json = await res.json();
+          const recs: Array<{ symbol?: string }> = json?.finance?.result?.[0]?.recommendedSymbols ?? [];
+          for (const r of recs) {
+            if (!r.symbol || (!r.symbol.endsWith(".NS") && !r.symbol.endsWith(".BO"))) continue;
+            const clean = normalise(r.symbol.replace(/\.(NS|BO)$/i, ""));
+            const mapped = EXTRA_TICKER_ALIASES[clean] ?? clean;
+            if (!mapped || mapped === ticker || verifiedSet.has(mapped)) continue;
+            const candGroup = getIndustryForTicker(mapped);
+            if (industryGroup && candGroup) {
+              if (isPeerInSameIndustry(ticker, mapped, { source: "yahoo" })) {
+                verifiedSet.add(mapped);
+              }
+              continue;
             }
-            continue;
+            unverifiedRecs.push(mapped);
           }
-          unverifiedRecs.push(mapped);
+          if (recs.length > 0) break outer;
+        } catch {
+          // Try next host / suffix
         }
-        if (recs.length > 0) break;
-      } catch {
-        // Try next exchange suffix
       }
     }
   }
 
-  const allQueryTickers = [...new Set([ticker, ...verifiedSet, ...unverifiedRecs.slice(0, 10)])];
+  // Gather potential parent-sector widening candidates if sub-industry has < 3 peers
+  const initialParentSector = normalizeParentSector(
+    context?.sector ?? industryGroup?.sector ?? CURATED_PEER_FALLBACKS[ticker]?.parentSector ?? context?.industry,
+  );
+  const sectorCandidates =
+    verifiedSet.size < 3 && initialParentSector && !industryGroup?.strictTaxonomy
+      ? getParentSectorPeerTickers(ticker, initialParentSector)
+      : [];
+
+  const allQueryTickers = [
+    ...new Set([ticker, ...verifiedSet, ...unverifiedRecs.slice(0, 12), ...sectorCandidates.slice(0, 12)]),
+  ];
   if (allQueryTickers.length <= 1) return null;
 
   const liveMap = new Map<
     string,
     {
       name?: string | undefined;
+      sector?: string | undefined;
       industry?: string | undefined;
       price?: number | undefined;
       marketCapCr?: number | undefined;
@@ -3539,13 +3737,14 @@ async function fetchYahooPeers(ticker: string): Promise<LivePeersResult | null> 
     }
   >();
 
-  try {
-    const querySymbols = allQueryTickers.map((t) => `${t}.NS`).join(",");
-    const qRes = await fetch(
-      `https://query2.finance.yahoo.com/v7/finance/quote?symbols=${encodeURIComponent(querySymbols)}`,
-      { headers: YAHOO_HEADERS, signal: AbortSignal.timeout(5000) },
-    );
-    if (qRes.ok) {
+  for (const host of hosts) {
+    try {
+      const querySymbols = allQueryTickers.map((t) => `${t}.NS`).join(",");
+      const qRes = await fetch(
+        `${host}/v7/finance/quote?symbols=${encodeURIComponent(querySymbols)}`,
+        { headers: YAHOO_HEADERS, signal: AbortSignal.timeout(5500) },
+      );
+      if (!qRes.ok) continue;
       const qJson = await qRes.json();
       const results: Array<Record<string, unknown>> = qJson?.quoteResponse?.result ?? [];
       for (const q of results) {
@@ -3553,6 +3752,7 @@ async function fetchYahooPeers(ticker: string): Promise<LivePeersResult | null> 
         if (!sym) continue;
         liveMap.set(sym, {
           name: typeof q["longName"] === "string" ? q["longName"] : typeof q["shortName"] === "string" ? q["shortName"] : undefined,
+          sector: typeof q["sector"] === "string" ? q["sector"] : undefined,
           industry: typeof q["industry"] === "string" ? q["industry"] : undefined,
           price: typeof q["regularMarketPrice"] === "number" ? Number(q["regularMarketPrice"].toFixed(2)) : undefined,
           marketCapCr: typeof q["marketCap"] === "number" ? Math.round(q["marketCap"] / 1e7) : undefined,
@@ -3560,12 +3760,23 @@ async function fetchYahooPeers(ticker: string): Promise<LivePeersResult | null> 
           pb: typeof q["priceToBook"] === "number" ? Number(q["priceToBook"].toFixed(2)) : undefined,
         });
       }
+      if (liveMap.size > 0) break;
+    } catch {
+      // Try next host
     }
-  } catch {
-    // Fallback to Screener hydration + chart meta below
   }
 
-  const targetLiveIndustry = liveMap.get(ticker)?.industry;
+  const targetLiveIndustry = liveMap.get(ticker)?.industry ?? context?.industry;
+  const targetLiveSector = normalizeParentSector(
+    liveMap.get(ticker)?.sector ?? initialParentSector ?? targetLiveIndustry,
+  );
+  const targetMarketCapCr =
+    liveMap.get(ticker)?.marketCapCr ??
+    context?.marketCapCr ??
+    OTHER_PEERS[ticker]?.marketCapCr ??
+    50_000;
+
+  // Step 1A: Exact sub-industry verification
   for (const cand of unverifiedRecs) {
     const candLiveIndustry = liveMap.get(cand)?.industry;
     if (
@@ -3576,6 +3787,28 @@ async function fetchYahooPeers(ticker: string): Promise<LivePeersResult | null> 
       })
     ) {
       verifiedSet.add(cand);
+    }
+  }
+
+  let widenedToSector = false;
+
+  // Step 1B: Automatic Parent-Sector Widening if < 3 exact sub-industry peers were found
+  if (verifiedSet.size < 3 && targetLiveSector && !industryGroup?.strictTaxonomy) {
+    widenedToSector = true;
+    const broadenedCandidates = new Set<string>([
+      ...getParentSectorPeerTickers(ticker, targetLiveSector),
+    ]);
+    for (const cand of unverifiedRecs) {
+      const candMeta = liveMap.get(cand);
+      const candSector = normalizeParentSector(
+        candMeta?.sector ?? getIndustryForTicker(cand)?.sector ?? candMeta?.industry,
+      );
+      if (candSector && candSector === targetLiveSector) {
+        broadenedCandidates.add(cand);
+      }
+    }
+    for (const cand of broadenedCandidates) {
+      if (cand !== ticker) verifiedSet.add(cand);
     }
   }
 
@@ -3598,22 +3831,131 @@ async function fetchYahooPeers(ticker: string): Promise<LivePeersResult | null> 
     });
   });
 
-  const hydrated = await hydrateIncompletePeers(rawRows);
+  // When widened to parent sector, rank top 6 peers closest in Market Cap to the target stock
+  const rankedRows = widenedToSector ? rankPeersByMarketCap(rawRows, targetMarketCapCr, 6) : rawRows;
+  const hydrated = await hydrateIncompletePeers(rankedRows);
+  if (!hydrated.length) return null;
+
   return {
-    source: liveMap.size > 0 ? "NSE Industry Peers (Live Quotes)" : "NSE Industry Peer Set",
-    industry: industryGroup?.label ?? targetLiveIndustry,
+    source: widenedToSector
+      ? `${targetLiveSector} · Market-Cap Ranked Peers`
+      : liveMap.size > 0
+        ? "NSE Industry Peers (Live Quotes)"
+        : "NSE Industry Peer Set",
+    industry: industryGroup?.label ?? (widenedToSector ? targetLiveSector ?? targetLiveIndustry : targetLiveIndustry),
+    peerTier: widenedToSector ? "sector-widened" : "sub-industry",
     items: hydrated,
   };
 }
 
+/**
+ * Tier 3 Curated Monopoly & Niche Leader Fallback Resolver (`src/data/peerFallbacks.ts`):
+ * Ensures Indian market monopolies (HINDZINC, IRCTC, IEX, CDSL, BSE, MCX, PIDILITIND, etc.)
+ * always render a rich, live-hydrated peer benchmark table instead of an empty state.
+ */
+async function resolveCuratedPeerFallback(
+  ticker: string,
+  targetMarketCapCr?: number,
+): Promise<LivePeersResult | null> {
+  const entry = CURATED_PEER_FALLBACKS[ticker];
+  if (!entry || entry.peers.length === 0) return null;
+
+  const baseRows: PeerRow[] = entry.peers
+    .filter((pt) => pt !== ticker)
+    .map((pt) =>
+      SAMPLE_STOCKS[pt]
+        ? finalizePeerRow(toPeerRow(SAMPLE_STOCKS[pt]!))
+        : OTHER_PEERS[pt]
+          ? finalizePeerRow(OTHER_PEERS[pt]!)
+          : peer(pt, pt, {}),
+    );
+
+  const ranked = targetMarketCapCr ? rankPeersByMarketCap(baseRows, targetMarketCapCr, 6) : baseRows.slice(0, 6);
+  const hydrated = await hydrateIncompletePeers(ranked);
+  if (!hydrated.length) return null;
+
+  return {
+    source: `${entry.sectorLabel} · Curated Sector Leaders`,
+    industry: entry.sectorLabel,
+    peerTier: "curated-fallback",
+    items: hydrated,
+  };
+}
+
+/**
+ * 3-Tier Peer Resolution Pipeline:
+ *  - Tier 1: Sub-industry match → automatic parent-sector widening (market-cap ranked) when < 3 peers
+ *  - Tier 2: Server-side Screener.in `#peers` parser with 24h TTL cache when < 3 peers
+ *  - Tier 3: Curated monopoly/niche leader fallback map (`src/data/peerFallbacks.ts`)
+ */
 async function fetchLivePeers(
   ticker: string,
   prefetchedCompany?: ScreenerCompanyData | null,
+  context?: { sector?: string | undefined; industry?: string | undefined; marketCapCr?: number | undefined },
 ): Promise<LivePeersResult | null> {
-  const screener = await fetchScreenerPeers(ticker, prefetchedCompany);
-  if (screener && screener.items.length > 0) return screener;
-  return fetchYahooPeers(ticker);
+  const industryGroup = getIndustryForTicker(ticker);
+  const targetMcap =
+    context?.marketCapCr ?? prefetchedCompany?.marketCapCr ?? OTHER_PEERS[ticker]?.marketCapCr ?? undefined;
+
+  // Tier 2 (fast path if Screener data is already prefetched & has >= 3 exact/widened peers)
+  const screenerExact = await fetchScreenerPeers(ticker, prefetchedCompany, {
+    allowWidenedPeers: !industryGroup?.strictTaxonomy,
+  });
+  if (screenerExact && screenerExact.items.length >= 3) {
+    return screenerExact;
+  }
+
+  // Tier 1: Primary market data (exact sub-industry → automatic parent-sector widening ranked by market cap)
+  const yahooPeers = await fetchYahooPeers(ticker, {
+    sector: context?.sector ?? prefetchedCompany?.sector,
+    industry: context?.industry ?? prefetchedCompany?.industry,
+    marketCapCr: targetMcap,
+  });
+  if (yahooPeers && yahooPeers.items.length >= 3) {
+    return yahooPeers;
+  }
+
+  // Tier 2 retry (explicit Screener.in widened fallback when Tier 1 returned < 3 peers)
+  if (!screenerExact) {
+    const screenerFallback = await fetchScreenerPeers(ticker, null, {
+      allowWidenedPeers: !industryGroup?.strictTaxonomy,
+    });
+    if (screenerFallback && screenerFallback.items.length >= 3) {
+      return screenerFallback;
+    }
+  }
+
+  // Tier 3: Curated monopoly & niche leader fallback map (`src/data/peerFallbacks.ts`)
+  const curated = await resolveCuratedPeerFallback(ticker, targetMcap);
+  if (curated && curated.items.length > 0) {
+    return curated;
+  }
+
+  // Merge any partial peers discovered across Tier 1/2 so we never return empty unnecessarily
+  const partial = [...(screenerExact?.items ?? []), ...(yahooPeers?.items ?? [])];
+  if (partial.length > 0) {
+    const dedup = new Map<string, PeerRow>();
+    for (const r of partial) dedup.set(r.ticker, r);
+    return {
+      source: screenerExact?.source ?? yahooPeers?.source ?? "Sector & Screener peers",
+      industry: screenerExact?.industry ?? yahooPeers?.industry,
+      peerTier: screenerExact?.peerTier ?? yahooPeers?.peerTier ?? "sector-widened",
+      items: [...dedup.values()],
+    };
+  }
+
+  return null;
 }
+
+/** Server-side Screener.in peer fallback endpoint (avoids browser CORS, 24h in-memory cache). */
+export const fetchScreenerPeersFallbackFn = createServerFn({ method: "POST" })
+  .validator((payload: { ticker: string }) => payload)
+  .handler(async ({ data }): Promise<LivePeersResult | null> => {
+    const raw = normalise(data.ticker);
+    if (!raw) return null;
+    const resolved = resolveTicker(raw) ?? raw;
+    return fetchLivePeers(resolved);
+  });
 
 const YAHOO_HEADERS = {
   "User-Agent":
@@ -4023,11 +4365,26 @@ export const fetchLiveStockBundleFn = createServerFn({ method: "POST" })
               },
               institutionalOwnership: unpacked.institutionalOwnership,
               peers: {
-                source: src?.peers ? `${src.peers} · Cached` : "Industry Peers (Cached)",
+                source:
+                  peerRows.length >= 3
+                    ? src?.peers
+                      ? `${src.peers} · Cached`
+                      : "Industry Peers (Cached)"
+                    : fallback.peers.source,
                 asOf,
                 checkedAt,
                 syncStatus: "updated",
-                items: peerRows.length ? [finalizePeerRow(toPeerRow(stock)), ...peerRows] : fallback.peers.items,
+                peerTier: peerRows.length >= 3 ? "sub-industry" : fallback.peers.peerTier,
+                items:
+                  peerRows.length >= 3
+                    ? [finalizePeerRow(toPeerRow(stock)), ...peerRows]
+                    : [
+                        finalizePeerRow(toPeerRow(stock)),
+                        ...peerRows,
+                        ...fallback.peers.items.filter(
+                          (fp) => fp.ticker !== resolved && !peerRows.some((pr) => pr.ticker === fp.ticker),
+                        ),
+                      ],
               },
               news: {
                 source: src?.news ? `${src.news} · Cached` : "Google News India RSS (Cached)",
@@ -4070,7 +4427,11 @@ export const fetchLiveStockBundleFn = createServerFn({ method: "POST" })
     const currentApproxPrice = liveQuote?.price ?? screenerData?.price ?? fallback.stock.price;
     const currentCompanyName = liveQuote?.companyName ?? screenerData?.name ?? fallback.stock.name;
     const [livePeers, liveRssCalls, yahooAnalysis, liveOwnership] = await Promise.all([
-      fetchLivePeers(resolved, screenerData),
+      fetchLivePeers(resolved, screenerData, {
+        sector: liveQuote?.sector ?? screenerData?.sector ?? fallback.stock.sector,
+        industry: liveQuote?.industry ?? screenerData?.industry ?? fallback.stock.industry,
+        marketCapCr: screenerData?.marketCapCr ?? liveQuote?.marketCapCr ?? fallback.stock.marketCapCr,
+      }),
       fetchLiveBrokerCallsRss(currentCompanyName, resolved, currentApproxPrice),
       fetchYahooAnalystAndEarnings(resolved, currentApproxPrice, liveQuote?.dataAsOf ?? DATA_AS_OF),
       fetchYahooInstitutionalOwnership(resolved, screenerData?.instHolding ?? fallback.stock.metrics.instHolding?.value),
@@ -4169,7 +4530,10 @@ export const fetchLiveStockBundleFn = createServerFn({ method: "POST" })
     };
 
     const peerItems = [finalizePeerRow(toPeerRow(liveStock)), ...discoveredPeers];
-    const peerSource = livePeers?.items?.length ? livePeers.source : "NSE Industry Peer Set";
+    const peerSource = livePeers?.items?.length ? livePeers.source : fallback.peers.source;
+    const peerTier: PeerResolutionTier = livePeers?.items?.length
+      ? livePeers.peerTier
+      : (fallback.peers.peerTier ?? "sub-industry");
     const fundamentalsSource = screenerData
       ? liveQuote
         ? `Screener.in + Yahoo Finance (${liveQuote.symbol})`
@@ -4390,6 +4754,7 @@ export const fetchLiveStockBundleFn = createServerFn({ method: "POST" })
         asOf: dataAsOf,
         checkedAt: nowIso,
         syncStatus,
+        peerTier,
         items: peerItems,
       },
       news: {

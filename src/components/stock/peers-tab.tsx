@@ -3,8 +3,27 @@ import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight } from "luci
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { PEER_VERDICT_RULE, bestInColumn, peerColumns, peerVerdict } from "@/lib/analysis";
-import type { PeerMetricKey, StockBundle } from "@/lib/stock-data";
+import type { PeerMetricKey, PeerResolutionTier, StockBundle } from "@/lib/stock-data";
 import { SectionHeader } from "./badges";
+
+const PEER_TIER_BADGE: Record<PeerResolutionTier, { label: string; hint: string }> = {
+  "sub-industry": {
+    label: "Sub-industry peers",
+    hint: "Direct competitors within the same Indian sub-industry",
+  },
+  "sector-widened": {
+    label: "Parent sector peers · Market-cap ranked",
+    hint: "Widened automatically from a niche sub-industry to comparable parent-sector leaders by market cap",
+  },
+  "screener-fallback": {
+    label: "Sector & Screener peers",
+    hint: "Resolved via server-side Screener.in peer comparison table",
+  },
+  "curated-fallback": {
+    label: "Curated sector peers",
+    hint: "Curated comparable Indian sector leaders for niche or monopoly market leaders",
+  },
+};
 
 export type SortDir = "asc" | "desc";
 
@@ -82,6 +101,16 @@ export function PeersTab({ bundle, sortKey, sortDir, onSort, onSelectStock }: Pr
   };
 
   const industryLabel = stock.industry ?? stock.sector;
+  const resolvedTier: PeerResolutionTier =
+    peers.peerTier ??
+    (/screener/i.test(peers.source)
+      ? "screener-fallback"
+      : /curated/i.test(peers.source)
+        ? "curated-fallback"
+        : /market-cap|sector/i.test(peers.source)
+          ? "sector-widened"
+          : "sub-industry");
+  const tierBadge = PEER_TIER_BADGE[resolvedTier];
 
   return (
     <section data-studio-reveal="">
@@ -90,6 +119,21 @@ export function PeersTab({ bundle, sortKey, sortDir, onSort, onSelectStock }: Pr
         description={`Industry: ${industryLabel}. Tap a column heading to sort or click a peer to open it. Highlighted cells are the best value across all ${totalRows} companies.`}
         meta={peers}
       />
+
+      {/* Subtle theme-tokenized peer resolution tier badge */}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span
+          data-testid="peer-tier-badge"
+          title={tierBadge.hint}
+          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-panel px-3 py-1 font-medium text-foreground"
+        >
+          <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" />
+          <span>{tierBadge.label}</span>
+        </span>
+        <span className="text-muted-foreground tabular-nums">
+          {Math.max(0, totalRows - 1)} comparable {totalRows - 1 === 1 ? "peer" : "peers"}
+        </span>
+      </div>
       <div data-studio-bento="" className="surface-elevated overflow-hidden rounded-2xl border border-border bg-card">
         <div className="overflow-x-auto">
           <Table data-testid="peer-table">

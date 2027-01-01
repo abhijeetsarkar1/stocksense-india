@@ -24,7 +24,9 @@ import {
   matchFilingToQuarterPeriod,
   packCachedEnvelope,
   parseBrokerCallHeadline,
+  parseScreenerPeersHtml,
   parseScreenerStatementTable,
+  rankPeersByMarketCap,
   resolveTicker,
   selectFifoEvictions,
   unpackCachedEnvelope,
@@ -232,10 +234,62 @@ describe("Dynamic Indian equity peer discovery", () => {
     const bundle = await getStockBundle("SWIGGY");
     render(<PeersTab bundle={bundle} sortKey="marketCapCr" sortDir="desc" onSort={() => {}} />);
 
+    expect(screen.getByTestId("peer-tier-badge")).toBeInTheDocument();
     expect(screen.getByText(/Showing 1–6 of 8 companies/i)).toBeInTheDocument();
     const showAllBtn = screen.getByRole("button", { name: /Show all \(8\)/i });
     fireEvent.click(showAllBtn);
     expect(screen.getByText(/Showing all 8 companies/i)).toBeInTheDocument();
+  });
+
+  it("resolves peers for monopoly/niche leaders like HINDZINC, IEX, and PIDILITIND via 3-tier fallback pipeline", async () => {
+    // Tier 1 helper: ranks closest-market-cap sector peers first
+    const ranked = rankPeersByMarketCap(
+      [
+        { ticker: "MICRO", name: "Micro Metal", marketCapCr: 2000, price: 50, pe: 10, peg: null, pb: 1, roe: 10, roce: 12, roa: null, nim: null, gnpa: null, debtEquity: 0.2, growth3: 5, opm: 10 },
+        { ticker: "JSWSTEEL", name: "JSW Steel", marketCapCr: 234000, price: 958, pe: 36, peg: null, pb: 3, roe: 9, roce: 11, roa: null, nim: null, gnpa: null, debtEquity: 1.0, growth3: 10, opm: 15 },
+        { ticker: "VEDL", name: "Vedanta", marketCapCr: 176000, price: 450, pe: 16, peg: null, pb: 5, roe: 24, roce: 21, roa: null, nim: null, gnpa: null, debtEquity: 1.8, growth3: 8, opm: 26 },
+      ],
+      215000,
+      2,
+    );
+    expect(ranked.map((r) => r.ticker)).toEqual(["JSWSTEEL", "VEDL"]);
+
+    // Tier 2 parser: extracts Screener #peers HTML for HINDZINC and rejects Paytm for strict ETERNAL
+    const screenerHtml = `
+      <table>
+        <tr><th>Name</th><th>CMP Rs.</th><th>P/E</th><th>Mar Cap Rs.Cr.</th></tr>
+        <tr><td><a href="/company/JSWSTEEL/consolidated/">JSW Steel</a></td><td>958</td><td>36.2</td><td>234000</td></tr>
+        <tr><td><a href="/company/HINDALCO/consolidated/">Hindalco Inds.</a></td><td>650</td><td>12.4</td><td>146000</td></tr>
+        <tr><td><a href="/company/VEDL/consolidated/">Vedanta</a></td><td>450</td><td>16.8</td><td>176000</td></tr>
+        <tr><td><a href="/company/NATIONALUM/">NALCO</a></td><td>231</td><td>12.6</td><td>42500</td></tr>
+      </table>
+    `;
+    const parsedHz = parseScreenerPeersHtml("HINDZINC", screenerHtml, { allowWidenedPeers: true });
+    expect(parsedHz.map((r) => r.ticker)).toEqual(["JSWSTEEL", "HINDALCO", "VEDL", "NATIONALUM"]);
+
+    const strictHtml = `
+      <a href="/company/SWIGGY/">Swiggy</a>
+      <a href="/company/PAYTM/">Paytm</a>
+    `;
+    const parsedEternal = parseScreenerPeersHtml("ETERNAL", strictHtml, { allowWidenedPeers: true });
+    expect(parsedEternal.map((r) => r.ticker)).toEqual(["SWIGGY"]);
+
+    // Tier 3 / end-to-end bundle for HINDZINC, IEX, PIDILITIND -> never empty!
+    for (const sym of ["HINDZINC", "IEX", "PIDILITIND"] as const) {
+      const b = await getStockBundle(sym);
+      const tickers = b.peers.items.map((p) => p.ticker);
+      expect(tickers).toContain(sym);
+      expect(tickers.length).toBeGreaterThanOrEqual(5);
+      for (const row of b.peers.items) {
+        expect(isPeerRowPopulated(row)).toBe(true);
+      }
+    }
+
+    const hzBundle = await getStockBundle("HINDZINC");
+    const hzTickers = hzBundle.peers.items.map((p) => p.ticker);
+    expect(hzTickers).toContain("HINDALCO");
+    expect(hzTickers).toContain("VEDL");
+    expect(hzTickers).toContain("JSWSTEEL");
   });
 });
 
