@@ -221,19 +221,45 @@ function Index() {
   const openStock = (symbol: string) =>
     void navigate({ to: ".", search: (prev) => ({ ...prev, ticker: symbol }) });
 
-      if (authLoading) {
+  if (authLoading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background text-sm text-muted-foreground">
-        Loading your workspace…
+      <div
+        aria-busy="true"
+        aria-label="Loading StockSense workspace"
+        className="mx-auto flex min-h-screen w-full max-w-6xl flex-col gap-6 bg-background px-4 py-8"
+      >
+        <div className="flex items-center justify-between gap-4 border-b border-border pb-4">
+          <div className="flex items-center gap-3">
+            <div className="size-8 animate-pulse rounded-lg bg-muted" />
+            <div className="space-y-1.5">
+              <div className="h-4 w-36 animate-pulse rounded bg-muted" />
+              <div className="h-3 w-48 animate-pulse rounded bg-muted/70" />
+            </div>
+          </div>
+          <div className="h-8 w-44 animate-pulse rounded-full bg-muted" />
+        </div>
+        <div className="h-11 w-full animate-pulse rounded-xl bg-card border border-border" />
+        <div className="rounded-2xl border border-border bg-card p-6 space-y-6">
+          <div className="space-y-2">
+            <div className="h-3.5 w-32 animate-pulse rounded bg-muted" />
+            <div className="h-10 w-64 animate-pulse rounded bg-muted" />
+          </div>
+          <div className="grid grid-cols-1 gap-6 sm:grid-cols-3">
+            <div className="h-20 animate-pulse rounded-xl bg-panel" />
+            <div className="h-20 animate-pulse rounded-xl bg-panel" />
+            <div className="h-20 animate-pulse rounded-xl bg-panel" />
+          </div>
+          <div className="h-72 animate-pulse rounded-xl bg-panel" />
+        </div>
       </div>
     );
-    }
-    if (!user) return <LoginScreen />;
-    if (!mode) return <ModePickerScreen />;
-    if (mode === "trading") return <TradingComingSoonScreen />;
+  }
+  if (!user) return <LoginScreen />;
+  if (!mode) return <ModePickerScreen />;
+  if (mode === "trading") return <TradingComingSoonScreen />;
 
   return (
-    <PageShell onPersonaChange={handlePersonaChange} persona={persona}>
+    <PageShell onPersonaChange={handlePersonaChange} persona={persona} activeTicker={stock.ticker}>
       <StockSearch onSelect={openStock} />
 
       <div className="mt-3 flex flex-wrap items-center gap-2 text-sm" data-testid="watchlist">

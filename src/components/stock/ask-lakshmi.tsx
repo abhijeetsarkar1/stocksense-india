@@ -761,6 +761,13 @@ export function AskLakshmi({
     [stockContext, language, scopeMode],
   );
 
+  // Listen for desktop header launcher ("stocksense:open-lakshmi")
+  useEffect(() => {
+    const onOpen = () => setOpen(true);
+    window.addEventListener("stocksense:open-lakshmi", onOpen);
+    return () => window.removeEventListener("stocksense:open-lakshmi", onOpen);
+  }, []);
+
   // Close drawer on Escape key
   useEffect(() => {
     if (!open) return;
@@ -1159,18 +1166,18 @@ export function AskLakshmi({
 
   return (
     <>
-      {/* Floating Trigger Button */}
+      {/* Floating Trigger Button (mobile only on live screen; desktop opens from sticky header to avoid occluding data) */}
       <button
         type="button"
         data-testid="ask-lakshmi-trigger"
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
         aria-expanded={open}
-        className="fixed bottom-4 right-4 z-40 inline-flex items-center gap-2 rounded-full border border-primary/30 bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground shadow-sm transition-[transform,background-color] hover:scale-[1.02] hover:bg-primary/92 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:bottom-5 sm:right-6 sm:text-sm"
+        className="fixed bottom-4 right-4 z-40 inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full border border-primary/30 bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground shadow-sm transition-[transform,background-color] duration-150 hover:scale-[1.02] hover:bg-primary/92 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:hidden"
       >
-        <Sparkles className="size-4" aria-hidden="true" />
+        <Sparkles className="size-4" strokeWidth={1.75} aria-hidden="true" />
         <span>Ask Lakshmi</span>
-        <span translate="no" className="hidden rounded-full bg-primary-foreground/20 px-2 py-0.5 font-mono text-[11px] sm:inline">
+        <span translate="no" className="rounded-full bg-primary-foreground/20 px-2 py-0.5 font-mono text-[11px]">
           {stockContext.ticker}
         </span>
       </button>
@@ -1180,7 +1187,7 @@ export function AskLakshmi({
         <div
           aria-hidden="true"
           onClick={() => setOpen(false)}
-          className="fixed inset-0 z-40 bg-foreground/25 backdrop-blur-[1px] transition-opacity"
+          className="animate-in fade-in fixed inset-0 z-40 bg-foreground/25 backdrop-blur-[1px] duration-200"
         />
       ) : null}
 
@@ -1191,7 +1198,7 @@ export function AskLakshmi({
           aria-modal="true"
           aria-label="Ask Lakshmi wealth guide"
           data-testid="ask-lakshmi-drawer"
-          className="fixed inset-y-0 right-0 z-50 flex w-full max-w-lg flex-col overscroll-contain border-l border-border bg-card text-foreground shadow-md"
+          className="animate-in slide-in-from-right fixed inset-y-0 right-0 z-50 flex w-full max-w-lg flex-col overscroll-contain border-l border-border bg-card text-foreground shadow-md duration-200 ease-out"
         >
           {/* Drawer Header */}
           <div className="border-b bg-card px-4 py-3.5">

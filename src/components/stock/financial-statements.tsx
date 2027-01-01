@@ -106,6 +106,47 @@ function isEstimatePeriod(period: string): boolean {
   return /\d{4}E$/i.test(period.trim());
 }
 
+/** Inline 48x16 trend mini-sparkbar for highlighted statement rows (Sales, Operating Profit, Net Profit). */
+function MiniSparkbar({ values }: { values: (number | null)[] }) {
+  const nums = values.filter((v): v is number => typeof v === "number" && Number.isFinite(v)).slice(-8);
+  if (nums.length < 3) return null;
+  const maxAbs = Math.max(...nums.map((n) => Math.abs(n)), 1);
+  const w = 44;
+  const h = 14;
+  const gap = 1.5;
+  const barW = Math.max(2, (w - gap * (nums.length - 1)) / nums.length);
+
+  return (
+    <svg
+      viewBox={`0 0 ${w} ${h}`}
+      width={w}
+      height={h}
+      className="ml-2 inline-block shrink-0 align-middle opacity-85"
+      aria-hidden="true"
+    >
+      {nums.map((v, idx) => {
+        const ratio = Math.max(0.15, Math.abs(v) / maxAbs);
+        const barH = Math.max(2, ratio * (h - 2));
+        const x = idx * (barW + gap);
+        const y = h - barH;
+        const fill = v < 0 ? "var(--metric-negative)" : idx === nums.length - 1 ? "var(--accent-primary)" : "var(--text-secondary)";
+        return (
+          <rect
+            key={idx}
+            x={x}
+            y={y}
+            width={barW}
+            height={barH}
+            rx={1}
+            fill={fill}
+            fillOpacity={idx === nums.length - 1 ? 0.95 : 0.45}
+          />
+        );
+      })}
+    </svg>
+  );
+}
+
 const SCENARIO_OPTIONS: {
   id: InvestorPersona;
   label: string;
@@ -564,7 +605,7 @@ function StatementCard({
   const forecastStartIdx = isForecastActive ? (forecastControls?.forecastStartIndex ?? -1) : -1;
 
   return (
-    <div className="rounded-2xl border bg-card p-4 sm:p-5">
+    <div className="surface-elevated rounded-2xl border border-border bg-card p-4 sm:p-6">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-base font-bold tracking-tight text-foreground">{title}</h3>
@@ -636,9 +677,9 @@ function StatementCard({
 
       <div className="overflow-x-auto rounded-xl border border-border/70">
         <Table>
-          <TableHeader>
-            <TableRow className="border-b border-border/70 hover:bg-transparent">
-              <TableHead className="sticky left-0 z-10 min-w-[185px] border-r border-border/50 bg-card text-xs font-semibold text-muted-foreground">
+          <TableHeader className="bg-primary text-primary-foreground">
+            <TableRow className="border-b border-primary-foreground/15 bg-primary hover:bg-primary">
+              <TableHead className="sticky left-0 z-10 min-w-[185px] border-r border-primary-foreground/15 bg-primary px-3.5 py-3 text-sm font-semibold text-primary-foreground">
                 Particulars
               </TableHead>
               {table.periods.map((period, idx) => {
@@ -650,10 +691,10 @@ function StatementCard({
                   <TableHead
                     key={period}
                     className={cn(
-                      "whitespace-nowrap px-3 py-2.5 text-right font-mono text-xs font-semibold text-muted-foreground",
-                      shaded && "bg-muted/45 text-foreground",
-                      isEst && "bg-primary/10 text-primary",
-                      isFirstEst && "border-l-2 border-dashed border-primary/40",
+                      "whitespace-nowrap px-3.5 py-3 text-right text-sm font-semibold text-primary-foreground tabular-nums",
+                      shaded && "bg-primary-foreground/15 text-primary-foreground",
+                      isEst && "bg-primary-foreground/20 text-primary-foreground",
+                      isFirstEst && "border-l-2 border-dashed border-primary-foreground/60",
                     )}
                   >
                     <span className="block leading-tight">{top}</span>
@@ -683,13 +724,18 @@ function StatementCard({
                       "sticky left-0 z-10 whitespace-nowrap border-r border-border/50 bg-card py-2.5 text-xs sm:text-[13px]",
                       striped && !row.isHighlight && "bg-card",
                       row.isHighlight
-                        ? "font-bold text-foreground"
+                        ? "font-semibold text-foreground"
                         : row.isDerived
                           ? "italic text-muted-foreground"
                           : "font-medium text-foreground/85",
                     )}
                   >
-                    {row.label}
+                    <span className="inline-flex items-center">
+                      <span>{row.label}</span>
+                      {row.isHighlight && !row.isPercent && !row.isPerShare ? (
+                        <MiniSparkbar values={row.values} />
+                      ) : null}
+                    </span>
                   </TableCell>
 
                   {table.periods.map((period, idx) => {
@@ -703,11 +749,11 @@ function StatementCard({
                       <TableCell
                         key={idx}
                         className={cn(
-                          "whitespace-nowrap px-3 py-2.5 text-right font-mono text-xs tabular-nums sm:text-[13px]",
-                          shaded && "bg-muted/35",
-                          isEst && "bg-primary/[0.04]",
-                          isFirstEst && "border-l-2 border-dashed border-primary/35",
-                          row.isHighlight && "font-bold text-foreground",
+                          "whitespace-nowrap px-3 py-2.5 text-right font-sans text-xs tabular-nums sm:text-[13px]",
+                          shaded && "bg-panel/60",
+                          isEst && "bg-primary/[0.05]",
+                          isFirstEst && "border-l-2 border-dashed border-primary/55",
+                          row.isHighlight && "font-semibold text-foreground",
                           row.isDerived && !growth && "text-muted-foreground",
                           growth && isPos && "font-medium text-positive",
                           growth && isNeg && "font-medium text-negative",
@@ -754,7 +800,7 @@ function StatementCard({
                           rel="noopener noreferrer"
                           title={`Open ${period} official PDF (${host})`}
                           aria-label={`Open ${period} official PDF on ${host}`}
-                          className="inline-flex items-center justify-center rounded-md p-1 text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary"
+                          className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg p-1.5 text-muted-foreground transition-colors duration-150 hover:bg-primary/15 hover:text-primary focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:min-h-7 sm:min-w-7 sm:p-1"
                         >
                           <FileText className="size-4" aria-hidden />
                         </a>

@@ -7,6 +7,7 @@ import {
   HelpCircle,
   Loader2,
   Mountain,
+  RotateCcw,
   SlidersHorizontal,
   TrendingUp,
 } from "lucide-react";
@@ -206,6 +207,38 @@ function formatXAxisTick(value: string, range: ChartRangeKey): string {
     return `${Number(day)} ${mName}`;
   }
   return value;
+}
+
+/** Aggregates real daily OHLCV candles into weekly (Monday-anchored) bars for instant live 5Y fallback. */
+function aggregateDailyToWeekly(candles: HistoricalCandle[]): HistoricalCandle[] {
+  if (candles.length <= 2) return candles;
+  const buckets = new Map<string, HistoricalCandle>();
+  for (const c of candles) {
+    let weekKey = c.date;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(c.date)) {
+      const dt = new Date(`${c.date}T00:00:00Z`);
+      if (!Number.isNaN(dt.getTime())) {
+        const day = dt.getUTCDay();
+        const diffToMon = (day + 6) % 7;
+        dt.setUTCDate(dt.getUTCDate() - diffToMon);
+        weekKey = dt.toISOString().slice(0, 10);
+      }
+    }
+    const existing = buckets.get(weekKey);
+    if (!existing) {
+      buckets.set(weekKey, { ...c });
+    } else {
+      existing.high = Math.max(existing.high, c.high);
+      existing.low = Math.min(existing.low, c.low);
+      existing.close = c.close;
+      existing.date = c.date;
+      if (c.timestamp !== undefined) existing.timestamp = c.timestamp;
+      if (c.volume !== undefined) {
+        existing.volume = (existing.volume ?? 0) + c.volume;
+      }
+    }
+  }
+  return Array.from(buckets.values());
 }
 
 interface OhlcShapeProps {
@@ -470,30 +503,61 @@ export function PriceChart({
   }, [history]);
 
   // Compute indicators on full available history BEFORE slicing so 1M/3M/YTD/1Y have continuous EMA 50 & 200 DMA
-  const { series, intervalLabel, previousClose } = useMemo(() => {
+  const { series, intervalLabel, previousClose, isSimulatedFallback } = useMemo(() => {
     const useHA = chartType === "heikin-ashi";
 
     if (needsRemote) {
-      const remoteCandles = remoteQuery.data?.candles ?? [];
-      if (remoteCandles.length) {
-        // On 5Y weekly bars, 40 weeks ≈ 200 trading days
+      const remoteData = remoteQuery.data;
+      const remoteCandles = remoteData?.candles ?? [];
+
+      // Prefer live Yahoo candles whenever available
+      if (remoteData?.isLive && remoteCandles.length >= 2) {
         const dmaPeriod = range === "5Y" ? 40 : 200;
         return {
-          series: buildEnrichedSeries(remoteCandles, useHA, remoteQuery.data?.previousClose, dmaPeriod),
-          intervalLabel: remoteQuery.data?.interval ?? rangeDef.interval,
-          previousClose: remoteQuery.data?.previousClose,
+          series: buildEnrichedSeries(remoteCandles, useHA, remoteData.previousClose, dmaPeriod),
+          intervalLabel: remoteData.interval ?? rangeDef.interval,
+          previousClose: remoteData.previousClose,
+          isSimulatedFallback: false,
         };
       }
-      const fallbackSlice = history.slice(-22);
+
+      // On 5Y, if live remote weekly call failed/rate-limited, aggregate REAL daily stock.history into genuine 1W bars
+      if (range === "5Y" && history.length >= 30) {
+        const weekly = aggregateDailyToWeekly(history);
+        return {
+          series: buildEnrichedSeries(weekly, useHA, undefined, 40),
+          intervalLabel: "1W",
+          previousClose: undefined,
+          isSimulatedFallback: false,
+        };
+      }
+
+      if (remoteCandles.length >= 2) {
+        const dmaPeriod = range === "5Y" ? 40 : 200;
+        return {
+          series: buildEnrichedSeries(remoteCandles, useHA, remoteData?.previousClose, dmaPeriod),
+          intervalLabel: remoteData?.interval ?? rangeDef.interval,
+          previousClose: remoteData?.previousClose,
+          isSimulatedFallback: remoteData?.isLive === false,
+        };
+      }
+
+      const fallbackSlice = range === "5Y" ? aggregateDailyToWeekly(history) : history.slice(-22);
       return {
-        series: buildEnrichedSeries(fallbackSlice, useHA),
+        series: buildEnrichedSeries(fallbackSlice, useHA, undefined, range === "5Y" ? 40 : 200),
         intervalLabel: rangeDef.interval,
         previousClose: undefined,
+        isSimulatedFallback: false,
       };
     }
 
     if (!history.length) {
-      return { series: [], intervalLabel: rangeDef.interval, previousClose: undefined };
+      return {
+        series: [],
+        intervalLabel: rangeDef.interval,
+        previousClose: undefined,
+        isSimulatedFallback: false,
+      };
     }
 
     const fullEnriched = buildEnrichedSeries(history, useHA, undefined, 200);
@@ -508,6 +572,7 @@ export function PriceChart({
         series: ytd.length >= 2 ? ytd : fullEnriched.slice(-22),
         intervalLabel: "1D",
         previousClose: undefined,
+        isSimulatedFallback: false,
       };
     }
 
@@ -516,8 +581,31 @@ export function PriceChart({
       series: fullEnriched.slice(-limit),
       intervalLabel: "1D",
       previousClose: undefined,
+      isSimulatedFallback: false,
     };
   }, [needsRemote, remoteQuery.data, history, range, rangeDef, chartType]);
+
+  const hasCustomView =
+    range !== "1Y" ||
+    chartType !== "candle" ||
+    !showVolume ||
+    showSma20 ||
+    showEma50 ||
+    showDma200 ||
+    showBB ||
+    showRsi;
+
+  const resetChartView = () => {
+    setRange("1Y");
+    setChartType("candle");
+    setShowVolume(true);
+    setShowSma20(false);
+    setShowEma50(false);
+    setShowDma200(false);
+    setShowBB(false);
+    setShowRsi(false);
+    setHoveredCandle(null);
+  };
 
   const {
     minPrice,
@@ -708,10 +796,38 @@ export function PriceChart({
               </TooltipContent>
             </Tooltip>
 
+            {isSimulatedFallback ? (
+              <button
+                type="button"
+                onClick={() => void remoteQuery.refetch()}
+                title="Live intraday/5Y feed was temporarily unavailable. Click to retry fetching live NSE/BSE candles."
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-warning-border bg-warning-soft px-2 py-0.5 text-[11px] font-medium text-warning transition-colors duration-150 hover:bg-warning-soft/80 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
+              >
+                <RotateCcw className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                <span>Simulated feed · Retry</span>
+              </button>
+            ) : null}
+
+            {hasCustomView ? (
+              <button
+                type="button"
+                onClick={resetChartView}
+                aria-label="Reset chart timeframe and studies to defaults"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-ink-secondary transition-colors duration-150 hover:text-ink focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
+              >
+                <RotateCcw className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                <span>Reset</span>
+              </button>
+            ) : null}
+
             {remoteQuery.isFetching ? (
               <Loader2 className="size-3.5 animate-spin text-ink-secondary" aria-label="Loading chart data" />
             ) : null}
           </div>
+
+          <p className="sr-only" aria-live="polite">
+            {ticker} {range} chart summary: {isPositive ? "up" : "down"} {Math.abs(pctChange).toFixed(2)} percent, period high {inr(periodHigh)}, period low {inr(periodLow)}.
+          </p>
 
           {/* Timeframe Selector */}
           <div
@@ -936,7 +1052,13 @@ export function PriceChart({
         ) : null}
 
         {/* Main Price Chart */}
-        <div className="mt-3 h-72 w-full sm:h-80">
+        <div className="relative mt-3 h-72 w-full sm:h-80" aria-busy={remoteQuery.isFetching}>
+          {remoteQuery.isFetching ? (
+            <div className="pointer-events-none absolute right-3 top-2 z-10 inline-flex items-center gap-1.5 rounded-full border border-border bg-card/90 px-2.5 py-1 text-[11px] font-medium text-muted-foreground backdrop-blur-xs">
+              <Loader2 className="size-3 animate-spin text-primary" aria-hidden="true" />
+              <span>Loading {range} candles…</span>
+            </div>
+          ) : null}
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart
               data={series}
@@ -1071,7 +1193,7 @@ export function PriceChart({
                 />
               ) : null}
 
-              {/* Technical Study Overlays */}
+              {/* Technical Study Overlays (distinct stroke patterns + semantic tokens) */}
               {showBB ? (
                 <>
                   <Line
@@ -1079,7 +1201,7 @@ export function PriceChart({
                     dataKey="bbUpper"
                     stroke="var(--chart-4)"
                     strokeWidth={1.2}
-                    strokeDasharray="3 3"
+                    strokeDasharray="2 3"
                     dot={false}
                     connectNulls
                     isAnimationActive={false}
@@ -1090,6 +1212,7 @@ export function PriceChart({
                     stroke="var(--chart-4)"
                     strokeOpacity={0.5}
                     strokeWidth={1}
+                    strokeDasharray="2 3"
                     dot={false}
                     connectNulls
                     isAnimationActive={false}
@@ -1099,7 +1222,7 @@ export function PriceChart({
                     dataKey="bbLower"
                     stroke="var(--chart-4)"
                     strokeWidth={1.2}
-                    strokeDasharray="3 3"
+                    strokeDasharray="2 3"
                     dot={false}
                     connectNulls
                     isAnimationActive={false}
@@ -1125,6 +1248,7 @@ export function PriceChart({
                   dataKey="ema50"
                   stroke="var(--chart-2)"
                   strokeWidth={1.6}
+                  strokeDasharray="6 3"
                   dot={false}
                   connectNulls
                   isAnimationActive={false}
@@ -1136,7 +1260,7 @@ export function PriceChart({
                   type="monotone"
                   dataKey="dma200"
                   stroke="var(--chart-3)"
-                  strokeWidth={2}
+                  strokeWidth={2.2}
                   dot={false}
                   connectNulls
                   isAnimationActive={false}
@@ -1191,7 +1315,7 @@ export function PriceChart({
                             ? "var(--metric-positive)"
                             : "var(--metric-negative)"
                         }
-                        fillOpacity={0.55}
+                        fillOpacity={0.38}
                       />
                     ))}
                   </Bar>

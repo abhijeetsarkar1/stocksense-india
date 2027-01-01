@@ -58,7 +58,11 @@ export function PeersTab({ bundle, sortKey, sortDir, onSort, onSelectStock }: Pr
       <TableHead
         key={key}
         aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
-        className={cn("whitespace-nowrap text-xs font-semibold text-muted-foreground", alignRight && "text-right")}
+        className={cn(
+          "whitespace-nowrap bg-primary px-3.5 py-3 text-sm font-semibold text-primary-foreground tabular-nums",
+          active && "bg-primary-foreground/15",
+          alignRight && "text-right",
+        )}
       >
         <button
           type="button"
@@ -66,12 +70,12 @@ export function PeersTab({ bundle, sortKey, sortDir, onSort, onSelectStock }: Pr
             onSort(key, active ? (sortDir === "asc" ? "desc" : "asc") : key === "ticker" ? "asc" : "desc")
           }
           className={cn(
-            "inline-flex items-center gap-1 rounded-sm font-semibold transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring",
-            active && "text-foreground",
+            "inline-flex cursor-pointer items-center gap-1.5 rounded-sm font-semibold text-primary-foreground/90 transition-colors hover:text-primary-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary-foreground",
+            active && "text-primary-foreground",
           )}
         >
           {label}
-          <Icon className={cn("size-3.5", !active && "opacity-50")} aria-hidden="true" />
+          <Icon className={cn("size-3.5", !active && "opacity-65")} strokeWidth={1.75} aria-hidden="true" />
         </button>
       </TableHead>
     );
@@ -86,11 +90,11 @@ export function PeersTab({ bundle, sortKey, sortDir, onSort, onSelectStock }: Pr
         description={`Industry: ${industryLabel}. Tap a column heading to sort or click a peer to open it. Highlighted cells are the best value across all ${totalRows} companies.`}
         meta={peers}
       />
-      <div className="overflow-hidden rounded-2xl border border-border bg-card">
+      <div className="surface-elevated overflow-hidden rounded-2xl border border-border bg-card">
         <div className="overflow-x-auto">
           <Table data-testid="peer-table">
-            <TableHeader>
-              <TableRow className="border-b border-border/80 hover:bg-transparent">
+            <TableHeader className="bg-primary text-primary-foreground">
+              <TableRow className="border-b border-primary-foreground/15 bg-primary hover:bg-primary">
                 {header("ticker", "Company", false)}
                 {columns.map((c) => header(c.key, c.label, true))}
               </TableRow>
@@ -138,7 +142,7 @@ export function PeersTab({ bundle, sortKey, sortDir, onSort, onSelectStock }: Pr
                       const value = row[c.key];
                       const best = value !== null && value === bestInColumn(peers.items, c);
                       return (
-                        <TableCell key={c.key} className="whitespace-nowrap text-right font-mono text-sm tabular-nums text-foreground">
+                        <TableCell key={c.key} className="whitespace-nowrap text-right font-sans text-sm tabular-nums text-foreground">
                           {value === null ? (
                             <span className="text-muted-foreground">n/a</span>
                           ) : (
@@ -176,22 +180,22 @@ export function PeersTab({ bundle, sortKey, sortDir, onSort, onSelectStock }: Pr
                     type="button"
                     disabled={safePage <= 1}
                     onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    className="inline-flex items-center gap-0.5 rounded-md border border-border bg-card px-2 py-1 font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring disabled:opacity-40"
+                    className="inline-flex min-h-10 cursor-pointer items-center gap-0.5 rounded-lg border border-border bg-card px-2.5 py-1 font-medium text-foreground transition-colors duration-150 hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring disabled:opacity-40 sm:min-h-7 sm:px-2"
                   >
-                    <ChevronLeft className="size-3.5" aria-hidden="true" />
+                    <ChevronLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                     Prev
                   </button>
-                  <span className="px-2 font-mono text-[11px] tabular-nums">
+                  <span className="px-2 text-[11px] font-medium tabular-nums">
                     {safePage} / {totalPages}
                   </span>
                   <button
                     type="button"
                     disabled={safePage >= totalPages}
                     onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                    className="inline-flex items-center gap-0.5 rounded-md border border-border bg-card px-2 py-1 font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring disabled:opacity-40"
+                    className="inline-flex min-h-10 cursor-pointer items-center gap-0.5 rounded-lg border border-border bg-card px-2.5 py-1 font-medium text-foreground transition-colors duration-150 hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring disabled:opacity-40 sm:min-h-7 sm:px-2"
                   >
                     Next
-                    <ChevronRight className="size-3.5" aria-hidden="true" />
+                    <ChevronRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                   </button>
                 </div>
               ) : null}
@@ -199,7 +203,7 @@ export function PeersTab({ bundle, sortKey, sortDir, onSort, onSelectStock }: Pr
               <button
                 type="button"
                 onClick={() => setShowAll((v) => !v)}
-                className="rounded-md border border-border bg-card px-2.5 py-1 font-medium text-primary transition-colors hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
+                className="min-h-10 cursor-pointer rounded-lg border border-border bg-card px-2.5 py-1 font-medium text-primary transition-colors duration-150 hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:min-h-7"
               >
                 {showAll ? "Paginate" : `Show all (${totalRows})`}
               </button>

@@ -4,7 +4,7 @@
 
 - **Single-Dropdown Standalone Theme System:** Replaces the Light/Dark toggle with 6 independent, self-contained themes (3 Daylight, 3 After-Hours) activated via `data-theme="<id>"` on `<html>` with `color-scheme: light | dark`.
 - **100% Token-Driven Styling:** Every surface, border, typography tier, chart candle/indicator, table stripe, and AI drawer element reads from semantic CSS custom properties in `src/styles.css`. No hardcoded Tailwind palette utilities (`bg-white`, `bg-slate-900`, `text-gray-500`, hex chart strokes) in UI components.
-- **Data Clarity:** `tabular-nums` on every price, ratio, percentage, volume, and date column; solid high-contrast ink for primary figures; hairline borders instead of heavy shadows; explicit transitions (never `transition-all`) with `prefers-reduced-motion` compliance.
+- **Typography & Data Clarity:** `Plus Jakarta Sans` (500–800) for display headings & hero KPIs + `Inter` (400–700) with `tabular-nums` for body copy, ratio numerals, prices, and tables; `IBM Plex Mono` reserved strictly for NSE tickers, formulas, and code badges. Neutral `1px` card perimeters (`surface-elevated` sheen on dark themes), 3-tier radii (`8px` controls, `12px` cards, `16px` shells), and explicit `150–250ms` transitions with `prefers-reduced-motion` compliance.
 
 ## Semantic CSS Custom Properties
 

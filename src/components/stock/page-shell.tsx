@@ -11,6 +11,7 @@ import {
   LogOut,
   Palette,
   ShieldCheck,
+  Sparkles,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -106,7 +107,7 @@ function resolveThemeId(raw: string | null): StockSenseThemeId {
 function applyThemeToDocument(themeId: StockSenseThemeId) {
   const def = STOCKSENSE_THEMES.find((t) => t.id === themeId) ?? STOCKSENSE_THEMES[1]!;
   const root = document.documentElement;
-  root.dataset.theme = def.id;
+  root.setAttribute("data-theme", def.id);
   root.classList.toggle("dark", def.scheme === "dark");
 
   let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
@@ -137,21 +138,24 @@ function Logo() {
 
 const SLIDER_STOPS: { id: InvestorPersona; label: string; dotClass: string; activeBg: string }[] = [
   { id: "prudent", label: "Prudent", dotClass: "bg-negative", activeBg: "bg-negative text-destructive-foreground" },
-  { id: "balanced", label: "Balanced", dotClass: "bg-warning", activeBg: "bg-warning text-background" },
-  { id: "aggressive", label: "Aggressive", dotClass: "bg-positive", activeBg: "bg-positive text-background" },
+  { id: "balanced", label: "Balanced", dotClass: "bg-warning", activeBg: "bg-warning text-warning-foreground" },
+  { id: "aggressive", label: "Aggressive", dotClass: "bg-positive", activeBg: "bg-positive text-positive-foreground" },
 ];
 
 export function PageShell({
   children,
   persona = "balanced",
   onPersonaChange,
+  activeTicker,
 }: {
   children: ReactNode;
   persona?: InvestorPersona;
   onPersonaChange?: (next: InvestorPersona) => void;
+  activeTicker?: string;
 }) {
   const [theme, setTheme] = useState<StockSenseThemeId>(DEFAULT_THEME);
   const [devNotesOpen, setDevNotesOpen] = useState(false);
+  const [announcement, setAnnouncement] = useState("");
   const { setMode, signOut } = useAuth();
 
   useEffect(() => {
@@ -168,6 +172,8 @@ export function PageShell({
   const selectTheme = (next: StockSenseThemeId) => {
     setTheme(next);
     applyThemeToDocument(next);
+    const chosen = STOCKSENSE_THEMES.find((t) => t.id === next);
+    if (chosen) setAnnouncement(`Theme switched to ${chosen.name}.`);
     try {
       window.localStorage?.setItem?.("stocksense-theme", next);
     } catch {
@@ -175,18 +181,31 @@ export function PageShell({
     }
   };
 
+  const handlePersonaSelect = (next: InvestorPersona) => {
+    onPersonaChange?.(next);
+    setAnnouncement(`Investor outlook set to ${PERSONAS[next].label}.`);
+  };
+
+  const openAskLakshmi = () => {
+    window.dispatchEvent(new CustomEvent("stocksense:open-lakshmi"));
+  };
+
   const activeTheme = STOCKSENSE_THEMES.find((t) => t.id === theme) ?? STOCKSENSE_THEMES[1]!;
   const daylightThemes = STOCKSENSE_THEMES.filter((t) => t.scheme === "light");
   const afterHoursThemes = STOCKSENSE_THEMES.filter((t) => t.scheme === "dark");
 
   return (
-    <div className="flex min-h-screen flex-col bg-background text-foreground transition-colors">
-      <header className="sticky top-0 z-30 border-b border-border bg-card/92 backdrop-blur-md">
-        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+    <div className="flex min-h-screen flex-col bg-background text-foreground transition-colors duration-200">
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </div>
+
+      <header className="sticky top-0 z-30 border-b border-border bg-card/94 backdrop-blur-md">
+        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 sm:py-3">
           <div className="flex min-w-0 items-center gap-2.5">
             <Logo />
             <div className="min-w-0">
-              <p translate="no" className="truncate text-base font-bold tracking-tight text-foreground">
+              <p translate="no" className="truncate font-display text-base font-bold tracking-tight text-foreground">
                 StockSense Invest
               </p>
               <p className="truncate text-xs text-muted-foreground">Long-term research for Indian equities</p>
@@ -199,7 +218,7 @@ export function PageShell({
                 role="radiogroup"
                 aria-label="Investor risk outlook"
                 title={PERSONAS[persona].summary}
-                className="inline-flex items-center rounded-full border border-border bg-muted p-0.5 text-xs"
+                className="inline-flex items-center rounded-full border border-border bg-panel p-0.5 text-xs"
               >
                 {SLIDER_STOPS.map((stop) => {
                   const active = persona === stop.id;
@@ -209,9 +228,9 @@ export function PageShell({
                       type="button"
                       role="radio"
                       aria-checked={active}
-                      onClick={() => onPersonaChange(stop.id)}
+                      onClick={() => handlePersonaSelect(stop.id)}
                       className={cn(
-                        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring",
+                        "inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:min-h-7",
                         active ? stop.activeBg : "text-muted-foreground hover:text-foreground",
                       )}
                     >
@@ -226,6 +245,26 @@ export function PageShell({
               </div>
             ) : null}
 
+            {/* Docked Ask Lakshmi launcher on desktop so data & charts are never occluded */}
+            {activeTicker ? (
+              <button
+                type="button"
+                data-testid="header-ask-lakshmi-trigger"
+                onClick={openAskLakshmi}
+                aria-haspopup="dialog"
+                className="hidden h-8 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors duration-150 hover:bg-primary/90 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:inline-flex"
+              >
+                <Sparkles className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>Ask Lakshmi</span>
+                <span
+                  translate="no"
+                  className="rounded-full bg-primary-foreground/18 px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+                >
+                  {activeTicker}
+                </span>
+              </button>
+            ) : null}
+
             {/* Single-Dropdown 6-Theme Switcher */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -233,9 +272,9 @@ export function PageShell({
                   type="button"
                   data-testid="theme-dropdown-trigger"
                   aria-label={`Color theme: ${activeTheme.name}`}
-                  className="inline-flex h-8 items-center gap-2 rounded-full border border-border bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
+                  className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-full border border-border bg-card px-2.5 text-xs font-medium text-foreground transition-colors duration-150 hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:min-h-8"
                 >
-                  <Palette className="size-3.5 text-primary sm:hidden" aria-hidden="true" />
+                  <Palette className="size-4 text-primary sm:hidden" strokeWidth={1.75} aria-hidden="true" />
                   <span className="inline-flex items-center -space-x-1" aria-hidden="true">
                     {activeTheme.swatches.map((hex, i) => (
                       <span
@@ -245,11 +284,11 @@ export function PageShell({
                       />
                     ))}
                   </span>
-                  <span className="hidden sm:inline">{activeTheme.name}</span>
-                  <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                  <span className="hidden lg:inline">{activeTheme.name}</span>
+                  <ChevronDown className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-60 p-1.5">
+              <DropdownMenuContent align="end" className="w-60 rounded-xl border-border p-1.5">
                 <DropdownMenuLabel className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                   Daylight
                 </DropdownMenuLabel>
@@ -261,7 +300,7 @@ export function PageShell({
                         key={opt.id}
                         data-testid={`theme-option-${opt.id}`}
                         onSelect={() => selectTheme(opt.id)}
-                        className="flex items-center justify-between gap-2 rounded-md px-2 py-2"
+                        className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-2"
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
                           <span className="inline-flex shrink-0 items-center -space-x-1" aria-hidden="true">
@@ -278,7 +317,9 @@ export function PageShell({
                             <p className="truncate text-[11px] text-muted-foreground">{opt.vibe}</p>
                           </div>
                         </div>
-                        {selected ? <Check className="size-3.5 shrink-0 text-primary" aria-hidden="true" /> : null}
+                        {selected ? (
+                          <Check className="size-3.5 shrink-0 text-primary" strokeWidth={2} aria-hidden="true" />
+                        ) : null}
                       </DropdownMenuItem>
                     );
                   })}
@@ -297,7 +338,7 @@ export function PageShell({
                         key={opt.id}
                         data-testid={`theme-option-${opt.id}`}
                         onSelect={() => selectTheme(opt.id)}
-                        className="flex items-center justify-between gap-2 rounded-md px-2 py-2"
+                        className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-2"
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
                           <span className="inline-flex shrink-0 items-center -space-x-1" aria-hidden="true">
@@ -314,7 +355,9 @@ export function PageShell({
                             <p className="truncate text-[11px] text-muted-foreground">{opt.vibe}</p>
                           </div>
                         </div>
-                        {selected ? <Check className="size-3.5 shrink-0 text-primary" aria-hidden="true" /> : null}
+                        {selected ? (
+                          <Check className="size-3.5 shrink-0 text-primary" strokeWidth={2} aria-hidden="true" />
+                        ) : null}
                       </DropdownMenuItem>
                     );
                   })}
@@ -327,10 +370,10 @@ export function PageShell({
               onClick={() => setMode(null)}
               title="Switch between Investing and Trading mode"
               aria-label="Switch Mode"
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
+              className="inline-flex min-h-10 min-w-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors duration-150 hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:min-h-8 sm:min-w-0"
             >
-              <ArrowLeftRight className="size-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Switch Mode</span>
+              <ArrowLeftRight className="size-4 sm:size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <span className="hidden md:inline">Switch Mode</span>
             </button>
 
             <button
@@ -338,10 +381,10 @@ export function PageShell({
               onClick={() => void signOut()}
               title="Sign out"
               aria-label="Sign out"
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
+              className="inline-flex min-h-10 min-w-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:min-h-8 sm:min-w-0"
             >
-              <LogOut className="size-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Sign out</span>
+              <LogOut className="size-4 sm:size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <span className="hidden md:inline">Sign out</span>
             </button>
           </div>
         </div>
@@ -363,14 +406,14 @@ export function PageShell({
               data-testid="developer-notes-toggle"
               aria-expanded={devNotesOpen}
               onClick={() => setDevNotesOpen((v) => !v)}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
+              className="inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold text-foreground transition-colors duration-150 hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:min-h-8"
             >
-              <Code2 className="size-3.5 text-primary" aria-hidden="true" />
+              <Code2 className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
               Developer Notes
               {devNotesOpen ? (
-                <ChevronUp className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                <ChevronUp className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
               ) : (
-                <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                <ChevronDown className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
               )}
             </button>
           </div>
@@ -378,11 +421,11 @@ export function PageShell({
           {devNotesOpen ? (
             <div
               data-testid="developer-notes-panel"
-              className="mt-4 grid gap-3 rounded-xl border border-border bg-muted/40 p-4 text-left text-xs sm:grid-cols-3"
+              className="mt-4 grid gap-3 rounded-xl border border-border bg-panel/60 p-4 text-left text-xs sm:grid-cols-3"
             >
               <div className="space-y-1.5">
                 <p className="flex items-center gap-1.5 font-semibold text-foreground">
-                  <Database className="size-3.5 text-primary" aria-hidden="true" />
+                  <Database className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
                   Data &amp; Cache Architecture
                 </p>
                 <p className="leading-relaxed text-muted-foreground">
@@ -396,7 +439,7 @@ export function PageShell({
 
               <div className="space-y-1.5">
                 <p className="flex items-center gap-1.5 font-semibold text-foreground">
-                  <Cpu className="size-3.5 text-primary" aria-hidden="true" />
+                  <Cpu className="size-3.5 text-primary" strokeWidth={1.75} aria-hidden="true" />
                   Ask Lakshmi Hybrid Inference &amp; Languages
                 </p>
                 <p className="leading-relaxed text-muted-foreground">
@@ -406,7 +449,7 @@ export function PageShell({
                   WebGPU local LLM via <code className="font-mono text-[11px]">@mlc-ai/web-llm</code>.
                 </p>
                 <p className="flex items-start gap-1 leading-relaxed text-muted-foreground">
-                  <Globe className="mt-0.5 size-3 shrink-0 text-primary" aria-hidden="true" />
+                  <Globe className="mt-0.5 size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
                   <span>
                     <strong className="text-foreground">Active:</strong> English, हिन्दी (Hindi), Hinglish.{" "}
                     <strong className="text-foreground">Planned (Eighth Schedule):</strong>{" "}
@@ -420,7 +463,7 @@ export function PageShell({
 
               <div className="space-y-1.5">
                 <p className="flex items-center gap-1.5 font-semibold text-foreground">
-                  <ShieldCheck className="size-3.5 text-positive" aria-hidden="true" />
+                  <ShieldCheck className="size-3.5 text-positive" strokeWidth={1.75} aria-hidden="true" />
                   Educational &amp; SEBI Non-Advisory Policy
                 </p>
                 <p className="leading-relaxed text-muted-foreground">

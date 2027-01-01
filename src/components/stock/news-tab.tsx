@@ -121,7 +121,7 @@ export function NewsTab({ bundle }: { bundle: StockBundle }) {
         {summary.total > 0 ? (
           <div
             data-testid="broker-consensus"
-            className="mb-4 grid gap-4 rounded-2xl border border-border bg-card p-5 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]"
+            className="surface-elevated mb-4 grid gap-4 rounded-2xl border border-border bg-card p-5 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]"
           >
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -176,13 +176,13 @@ export function NewsTab({ bundle }: { bundle: StockBundle }) {
               {summary.avgTarget !== null ? (
                 <>
                   <div className="mt-1 flex items-baseline gap-2">
-                    <span className="font-mono text-2xl font-bold tracking-tight text-foreground tabular-nums">
+                    <span className="font-display text-2xl font-bold tracking-[-0.02em] text-foreground tabular-nums">
                       {inr(summary.avgTarget, 0)}
                     </span>
                     {summary.avgUpsidePct !== null ? (
                       <span
                         className={cn(
-                          "font-mono text-sm font-semibold tabular-nums",
+                          "text-sm font-semibold tabular-nums",
                           summary.avgUpsidePct >= 0 ? "text-positive" : "text-negative",
                         )}
                       >
@@ -192,7 +192,7 @@ export function NewsTab({ bundle }: { bundle: StockBundle }) {
                     ) : null}
                   </div>
                   {summary.minTarget !== null && summary.maxTarget !== null && summary.minTarget !== summary.maxTarget ? (
-                    <p className="mt-0.5 font-mono text-xs text-muted-foreground tabular-nums">
+                    <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
                       Range: {inr(summary.minTarget, 0)} – {inr(summary.maxTarget, 0)}
                     </p>
                   ) : null}
@@ -207,14 +207,14 @@ export function NewsTab({ bundle }: { bundle: StockBundle }) {
         <div className="overflow-hidden rounded-2xl border border-border bg-card">
           <div className="overflow-x-auto">
             <Table data-testid="broker-table">
-              <TableHeader>
-                <TableRow className="border-b border-border/80 hover:bg-transparent">
-                  <TableHead className="text-xs font-semibold text-muted-foreground">Agency / Source</TableHead>
-                  <TableHead className="text-xs font-semibold text-muted-foreground">Rating</TableHead>
-                  <TableHead className="text-right text-xs font-semibold text-muted-foreground">Target / Grade</TableHead>
-                  <TableHead className="text-right text-xs font-semibold text-muted-foreground">Upside</TableHead>
-                  <TableHead className="text-xs font-semibold text-muted-foreground">Why (Key Rationale)</TableHead>
-                  <TableHead className="text-xs font-semibold text-muted-foreground">Date</TableHead>
+              <TableHeader className="bg-primary text-primary-foreground">
+                <TableRow className="border-b border-primary-foreground/15 bg-primary hover:bg-primary">
+                  <TableHead className="px-3.5 py-3 text-sm font-semibold text-primary-foreground">Agency / Source</TableHead>
+                  <TableHead className="px-3.5 py-3 text-sm font-semibold text-primary-foreground">Rating</TableHead>
+                  <TableHead className="px-3.5 py-3 text-right text-sm font-semibold text-primary-foreground tabular-nums">Target / Grade</TableHead>
+                  <TableHead className="px-3.5 py-3 text-right text-sm font-semibold text-primary-foreground tabular-nums">Upside</TableHead>
+                  <TableHead className="px-3.5 py-3 text-sm font-semibold text-primary-foreground">Why (Key Rationale)</TableHead>
+                  <TableHead className="px-3.5 py-3 text-sm font-semibold text-primary-foreground">Date</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -262,7 +262,7 @@ export function NewsTab({ bundle }: { bundle: StockBundle }) {
                         </span>
                       </TableCell>
 
-                      <TableCell className="whitespace-nowrap align-top text-right font-mono tabular-nums text-foreground">
+                      <TableCell className="whitespace-nowrap align-top text-right font-sans font-medium tabular-nums text-foreground">
                         {isCredit ? (
                           <span className="rounded-md bg-chart-4/15 px-2 py-0.5 text-xs font-semibold text-chart-4">
                             {call.creditGrade ?? "Credit Review"}
@@ -274,7 +274,7 @@ export function NewsTab({ bundle }: { bundle: StockBundle }) {
 
                       <TableCell
                         className={cn(
-                          "whitespace-nowrap align-top text-right font-mono font-semibold tabular-nums",
+                          "whitespace-nowrap align-top text-right font-sans font-semibold tabular-nums",
                           isCredit
                             ? "text-xs font-medium text-muted-foreground"
                             : call.upsidePct >= 0
