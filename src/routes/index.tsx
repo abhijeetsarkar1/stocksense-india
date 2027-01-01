@@ -222,11 +222,11 @@ function Index() {
     void navigate({ to: ".", search: (prev) => ({ ...prev, ticker: symbol }) });
 
       if (authLoading) {
-      return (
-        <div className="flex min-h-screen items-center justify-center bg-slate-950 text-sm text-slate-400">
-          Loading your workspace...
-        </div>
-      );
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background text-sm text-muted-foreground">
+        Loading your workspace…
+      </div>
+    );
     }
     if (!user) return <LoginScreen />;
     if (!mode) return <ModePickerScreen />;

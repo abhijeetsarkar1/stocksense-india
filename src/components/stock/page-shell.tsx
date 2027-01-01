@@ -1,13 +1,126 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowLeftRight, ChevronDown, ChevronUp, Code2, Cpu, Database, Globe, LogOut, Moon, ShieldCheck, Sun } from "lucide-react";
+import {
+  ArrowLeftRight,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Code2,
+  Cpu,
+  Database,
+  Globe,
+  LogOut,
+  Palette,
+  ShieldCheck,
+} from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { PERSONAS, type InvestorPersona } from "@/lib/analysis";
 import { PLANNED_INDIAN_LANGUAGES } from "@/lib/lakshmi-languages";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 
+export type StockSenseThemeId =
+  | "lavender-blush"
+  | "paper-ledger"
+  | "matcha-mist"
+  | "obsidian-mint"
+  | "midnight-espresso"
+  | "nordic-slate";
+
+interface ThemeOption {
+  id: StockSenseThemeId;
+  name: string;
+  vibe: string;
+  scheme: "light" | "dark";
+  swatches: readonly [string, string, string];
+  themeColor: string;
+}
+
+export const STOCKSENSE_THEMES: readonly ThemeOption[] = [
+  {
+    id: "lavender-blush",
+    name: "Lavender Blush",
+    vibe: "Blush & frosted plum",
+    scheme: "light",
+    swatches: ["#FBF6F9", "#F5EFF8", "#7B3B6E"],
+    themeColor: "#FBF6F9",
+  },
+  {
+    id: "paper-ledger",
+    name: "Paper Ledger",
+    vibe: "Crisp archival print",
+    scheme: "light",
+    swatches: ["#F5F6F4", "#FFFFFF", "#1B3B6F"],
+    themeColor: "#F5F6F4",
+  },
+  {
+    id: "matcha-mist",
+    name: "Matcha Mist",
+    vibe: "Calm celadon & pine",
+    scheme: "light",
+    swatches: ["#F2F6F3", "#FCFDFC", "#276749"],
+    themeColor: "#F2F6F3",
+  },
+  {
+    id: "obsidian-mint",
+    name: "Obsidian Mint",
+    vibe: "Precision dark desk",
+    scheme: "dark",
+    swatches: ["#0B0F14", "#121820", "#22C997"],
+    themeColor: "#0B0F14",
+  },
+  {
+    id: "midnight-espresso",
+    name: "Midnight Espresso",
+    vibe: "Warm lounge & gold",
+    scheme: "dark",
+    swatches: ["#120F0D", "#1B1613", "#DDA64B"],
+    themeColor: "#120F0D",
+  },
+  {
+    id: "nordic-slate",
+    name: "Nordic Slate",
+    vibe: "Arctic fjord & cobalt",
+    scheme: "dark",
+    swatches: ["#141923", "#1C2331", "#6BA1FF"],
+    themeColor: "#141923",
+  },
+];
+
+const DEFAULT_THEME: StockSenseThemeId = "paper-ledger";
+
+function resolveThemeId(raw: string | null): StockSenseThemeId {
+  if (raw === "light") return "paper-ledger";
+  if (raw === "dark") return "obsidian-mint";
+  const match = STOCKSENSE_THEMES.find((t) => t.id === raw);
+  return match ? match.id : DEFAULT_THEME;
+}
+
+function applyThemeToDocument(themeId: StockSenseThemeId) {
+  const def = STOCKSENSE_THEMES.find((t) => t.id === themeId) ?? STOCKSENSE_THEMES[1]!;
+  const root = document.documentElement;
+  root.dataset.theme = def.id;
+  root.classList.toggle("dark", def.scheme === "dark");
+
+  let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (!meta) {
+    meta = document.createElement("meta");
+    meta.name = "theme-color";
+    document.head.appendChild(meta);
+  }
+  meta.content = def.themeColor;
+}
+
 function Logo() {
   return (
-    <svg viewBox="0 0 32 32" className="size-8 shrink-0" aria-hidden>
+    <svg viewBox="0 0 32 32" className="size-8 shrink-0" aria-hidden="true">
       <rect width="32" height="32" rx="8" className="fill-primary" />
       <path
         d="M7 21.5l6-6.5 4.5 4L25 10.5"
@@ -23,9 +136,9 @@ function Logo() {
 }
 
 const SLIDER_STOPS: { id: InvestorPersona; label: string; dotClass: string; activeBg: string }[] = [
-  { id: "prudent", label: "Prudent", dotClass: "bg-negative", activeBg: "bg-negative text-white shadow-xs" },
-  { id: "balanced", label: "Balanced", dotClass: "bg-warning", activeBg: "bg-warning text-white shadow-xs" },
-  { id: "aggressive", label: "Aggressive", dotClass: "bg-positive", activeBg: "bg-positive text-white shadow-xs" },
+  { id: "prudent", label: "Prudent", dotClass: "bg-negative", activeBg: "bg-negative text-destructive-foreground" },
+  { id: "balanced", label: "Balanced", dotClass: "bg-warning", activeBg: "bg-warning text-background" },
+  { id: "aggressive", label: "Aggressive", dotClass: "bg-positive", activeBg: "bg-positive text-background" },
 ];
 
 export function PageShell({
@@ -37,50 +150,56 @@ export function PageShell({
   persona?: InvestorPersona;
   onPersonaChange?: (next: InvestorPersona) => void;
 }) {
-  const [dark, setDark] = useState(false);
+  const [theme, setTheme] = useState<StockSenseThemeId>(DEFAULT_THEME);
   const [devNotesOpen, setDevNotesOpen] = useState(false);
   const { setMode, signOut } = useAuth();
+
   useEffect(() => {
     try {
-      const saved = window.localStorage?.getItem?.("stocksense-theme");
-      const isDark = saved === "dark";
-      setDark(isDark);
-      document.documentElement.classList.toggle("dark", isDark);
+      const saved = window.localStorage?.getItem?.("stocksense-theme") ?? null;
+      const resolved = resolveThemeId(saved);
+      setTheme(resolved);
+      applyThemeToDocument(resolved);
     } catch {
       // Storage may be unavailable in restricted/private contexts
     }
   }, []);
 
-  const toggleTheme = () => {
-    const next = !dark;
-    setDark(next);
-    document.documentElement.classList.toggle("dark", next);
+  const selectTheme = (next: StockSenseThemeId) => {
+    setTheme(next);
+    applyThemeToDocument(next);
     try {
-      window.localStorage?.setItem?.("stocksense-theme", next ? "dark" : "light");
+      window.localStorage?.setItem?.("stocksense-theme", next);
     } catch {
       // Non-blocking
     }
   };
 
+  const activeTheme = STOCKSENSE_THEMES.find((t) => t.id === theme) ?? STOCKSENSE_THEMES[1]!;
+  const daylightThemes = STOCKSENSE_THEMES.filter((t) => t.scheme === "light");
+  const afterHoursThemes = STOCKSENSE_THEMES.filter((t) => t.scheme === "dark");
+
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground transition-colors">
-      <header className="sticky top-0 z-30 border-b bg-card/90 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-border bg-card/92 backdrop-blur-md">
         <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex min-w-0 items-center gap-2.5">
             <Logo />
             <div className="min-w-0">
-              <p className="truncate text-base font-bold tracking-tight">StockSense Invest</p>
+              <p translate="no" className="truncate text-base font-bold tracking-tight text-foreground">
+                StockSense Invest
+              </p>
               <p className="truncate text-xs text-muted-foreground">Long-term research for Indian equities</p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             {onPersonaChange ? (
               <div
                 role="radiogroup"
                 aria-label="Investor risk outlook"
                 title={PERSONAS[persona].summary}
-                className="inline-flex items-center rounded-full border bg-muted p-1 text-xs"
+                className="inline-flex items-center rounded-full border border-border bg-muted p-0.5 text-xs"
               >
                 {SLIDER_STOPS.map((stop) => {
                   const active = persona === stop.id;
@@ -92,11 +211,14 @@ export function PageShell({
                       aria-checked={active}
                       onClick={() => onPersonaChange(stop.id)}
                       className={cn(
-                        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold transition-all",
+                        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring",
                         active ? stop.activeBg : "text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      <span className={cn("size-2 rounded-full", active ? "bg-white" : stop.dotClass)} aria-hidden />
+                      <span
+                        className={cn("size-2 rounded-full", active ? "bg-current opacity-85" : stop.dotClass)}
+                        aria-hidden="true"
+                      />
                       {stop.label}
                     </button>
                   );
@@ -104,39 +226,131 @@ export function PageShell({
               </div>
             ) : null}
 
+            {/* Single-Dropdown 6-Theme Switcher */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  data-testid="theme-dropdown-trigger"
+                  aria-label={`Color theme: ${activeTheme.name}`}
+                  className="inline-flex h-8 items-center gap-2 rounded-full border border-border bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
+                >
+                  <Palette className="size-3.5 text-primary sm:hidden" aria-hidden="true" />
+                  <span className="inline-flex items-center -space-x-1" aria-hidden="true">
+                    {activeTheme.swatches.map((hex, i) => (
+                      <span
+                        key={i}
+                        className="size-2.5 rounded-full ring-1 ring-border"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </span>
+                  <span className="hidden sm:inline">{activeTheme.name}</span>
+                  <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-60 p-1.5">
+                <DropdownMenuLabel className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Daylight
+                </DropdownMenuLabel>
+                <DropdownMenuGroup>
+                  {daylightThemes.map((opt) => {
+                    const selected = opt.id === theme;
+                    return (
+                      <DropdownMenuItem
+                        key={opt.id}
+                        data-testid={`theme-option-${opt.id}`}
+                        onSelect={() => selectTheme(opt.id)}
+                        className="flex items-center justify-between gap-2 rounded-md px-2 py-2"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span className="inline-flex shrink-0 items-center -space-x-1" aria-hidden="true">
+                            {opt.swatches.map((hex, i) => (
+                              <span
+                                key={i}
+                                className="size-3 rounded-full ring-1 ring-border"
+                                style={{ backgroundColor: hex }}
+                              />
+                            ))}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-semibold text-foreground">{opt.name}</p>
+                            <p className="truncate text-[11px] text-muted-foreground">{opt.vibe}</p>
+                          </div>
+                        </div>
+                        {selected ? <Check className="size-3.5 shrink-0 text-primary" aria-hidden="true" /> : null}
+                      </DropdownMenuItem>
+                    );
+                  })}
+                </DropdownMenuGroup>
+
+                <DropdownMenuSeparator className="my-1.5" />
+
+                <DropdownMenuLabel className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  After-Hours
+                </DropdownMenuLabel>
+                <DropdownMenuGroup>
+                  {afterHoursThemes.map((opt) => {
+                    const selected = opt.id === theme;
+                    return (
+                      <DropdownMenuItem
+                        key={opt.id}
+                        data-testid={`theme-option-${opt.id}`}
+                        onSelect={() => selectTheme(opt.id)}
+                        className="flex items-center justify-between gap-2 rounded-md px-2 py-2"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span className="inline-flex shrink-0 items-center -space-x-1" aria-hidden="true">
+                            {opt.swatches.map((hex, i) => (
+                              <span
+                                key={i}
+                                className="size-3 rounded-full ring-1 ring-border"
+                                style={{ backgroundColor: hex }}
+                              />
+                            ))}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-semibold text-foreground">{opt.name}</p>
+                            <p className="truncate text-[11px] text-muted-foreground">{opt.vibe}</p>
+                          </div>
+                        </div>
+                        {selected ? <Check className="size-3.5 shrink-0 text-primary" aria-hidden="true" /> : null}
+                      </DropdownMenuItem>
+                    );
+                  })}
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
             <button
               type="button"
-              onClick={toggleTheme}
-              aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
-              className="inline-flex size-8 items-center justify-center rounded-full border bg-card text-muted-foreground hover:bg-accent hover:text-foreground"
+              onClick={() => setMode(null)}
+              title="Switch between Investing and Trading mode"
+              aria-label="Switch Mode"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
             >
-              {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
+              <ArrowLeftRight className="size-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Switch Mode</span>
             </button>
-            <button
-  type="button"
-  onClick={() => setMode(null)}
-  title="Switch between Investing and Trading mode"
-  className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
->
-  <ArrowLeftRight className="size-3.5" aria-hidden />
-  <span className="hidden sm:inline">Switch Mode</span>
-</button>
 
-<button
-  type="button"
-  onClick={() => void signOut()}
-  title="Sign out"
-  className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
->
-  <LogOut className="size-3.5" aria-hidden />
-  <span className="hidden sm:inline">Sign out</span>
-</button>
+            <button
+              type="button"
+              onClick={() => void signOut()}
+              title="Sign out"
+              aria-label="Sign out"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
+            >
+              <LogOut className="size-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Sign out</span>
+            </button>
           </div>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">{children}</main>
-      <footer className="border-t bg-card">
-        <div className="mx-auto w-full max-w-6xl px-4 py-6 text-sm text-muted-foreground">
+      <main id="main-content" className="mx-auto w-full max-w-6xl flex-1 px-4 pb-20 pt-6 sm:pb-12">
+        {children}
+      </main>
+      <footer className="border-t border-border bg-card">
+        <div className="mx-auto w-full max-w-6xl px-4 py-6 pb-20 text-sm text-muted-foreground sm:pb-6">
           <div className="flex flex-col items-center justify-between gap-3 text-center sm:flex-row sm:text-left">
             <div>
               <p className="font-medium text-foreground">Educational tool. Not investment advice.</p>
@@ -149,14 +363,14 @@ export function PageShell({
               data-testid="developer-notes-toggle"
               aria-expanded={devNotesOpen}
               onClick={() => setDevNotesOpen((v) => !v)}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-accent"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
             >
-              <Code2 className="size-3.5 text-primary" aria-hidden />
+              <Code2 className="size-3.5 text-primary" aria-hidden="true" />
               Developer Notes
               {devNotesOpen ? (
-                <ChevronUp className="size-3.5 text-muted-foreground" aria-hidden />
+                <ChevronUp className="size-3.5 text-muted-foreground" aria-hidden="true" />
               ) : (
-                <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden />
+                <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
               )}
             </button>
           </div>
@@ -164,11 +378,11 @@ export function PageShell({
           {devNotesOpen ? (
             <div
               data-testid="developer-notes-panel"
-              className="mt-4 grid gap-3 rounded-xl border bg-muted/25 p-4 text-left text-xs sm:grid-cols-3"
+              className="mt-4 grid gap-3 rounded-xl border border-border bg-muted/40 p-4 text-left text-xs sm:grid-cols-3"
             >
               <div className="space-y-1.5">
                 <p className="flex items-center gap-1.5 font-semibold text-foreground">
-                  <Database className="size-3.5 text-primary" aria-hidden />
+                  <Database className="size-3.5 text-primary" aria-hidden="true" />
                   Data &amp; Cache Architecture
                 </p>
                 <p className="leading-relaxed text-muted-foreground">
@@ -182,7 +396,7 @@ export function PageShell({
 
               <div className="space-y-1.5">
                 <p className="flex items-center gap-1.5 font-semibold text-foreground">
-                  <Cpu className="size-3.5 text-primary" aria-hidden />
+                  <Cpu className="size-3.5 text-primary" aria-hidden="true" />
                   Ask Lakshmi Hybrid Inference &amp; Languages
                 </p>
                 <p className="leading-relaxed text-muted-foreground">
@@ -192,7 +406,7 @@ export function PageShell({
                   WebGPU local LLM via <code className="font-mono text-[11px]">@mlc-ai/web-llm</code>.
                 </p>
                 <p className="flex items-start gap-1 leading-relaxed text-muted-foreground">
-                  <Globe className="mt-0.5 size-3 shrink-0 text-primary" aria-hidden />
+                  <Globe className="mt-0.5 size-3 shrink-0 text-primary" aria-hidden="true" />
                   <span>
                     <strong className="text-foreground">Active:</strong> English, हिन्दी (Hindi), Hinglish.{" "}
                     <strong className="text-foreground">Planned (Eighth Schedule):</strong>{" "}
@@ -206,7 +420,7 @@ export function PageShell({
 
               <div className="space-y-1.5">
                 <p className="flex items-center gap-1.5 font-semibold text-foreground">
-                  <ShieldCheck className="size-3.5 text-positive" aria-hidden />
+                  <ShieldCheck className="size-3.5 text-positive" aria-hidden="true" />
                   Educational &amp; SEBI Non-Advisory Policy
                 </p>
                 <p className="leading-relaxed text-muted-foreground">

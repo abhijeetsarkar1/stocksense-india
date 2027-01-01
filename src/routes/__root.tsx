@@ -111,13 +111,22 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   errorComponent: ErrorComponent,
 });
 
+const THEME_BOOT_SCRIPT = `(function(){try{var k="stocksense-theme",raw=window.localStorage.getItem(k),map={light:"paper-ledger",dark:"obsidian-mint"},valid={"lavender-blush":1,"paper-ledger":1,"matcha-mist":1,"obsidian-mint":1,"midnight-espresso":1,"nordic-slate":1},darks={"obsidian-mint":1,"midnight-espresso":1,"nordic-slate":1},id=map[raw]||raw;if(!valid[id])id="paper-ledger";var r=document.documentElement;r.dataset.theme=id;r.classList.toggle("dark",Boolean(darks[id]));}catch(e){}})();`;
+
 function RootShell({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" data-theme="paper-ledger" suppressHydrationWarning>
       <head>
         <HeadContent />
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
       </head>
       <body>
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-primary focus:px-3.5 focus:py-2 focus:text-xs focus:font-semibold focus:text-primary-foreground focus:shadow-lg"
+        >
+          Skip to main content
+        </a>
         {children}
         <Scripts />
       </body>

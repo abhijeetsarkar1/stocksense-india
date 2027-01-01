@@ -149,27 +149,27 @@ function ForecastAssumptionsBanner({
   return (
     <div
       data-testid="pl-forecast-banner"
-      className="mb-4 rounded-xl border border-primary/25 bg-primary/[0.04] p-3.5 text-xs"
+      className="mb-4 rounded-xl border border-primary/25 bg-panel/65 p-4 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2.5 py-0.5 font-semibold text-primary">
-            <LineChart className="size-3" aria-hidden />
+          <span className="inline-flex items-center gap-1 rounded-full bg-primary/12 px-2.5 py-0.5 font-semibold text-primary">
+            <LineChart className="size-3" aria-hidden="true" />
             {horizon}-Year P&amp;L Forecast ({assumptions.scenarioLabel})
           </span>
           <Tooltip>
             <TooltipTrigger asChild>
               <button
                 type="button"
-                className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
               >
-                <HelpCircle className="size-3" aria-hidden />
+                <HelpCircle className="size-3" aria-hidden="true" />
                 Model logic
               </button>
             </TooltipTrigger>
             <TooltipContent
               side="top"
-              className="w-80 rounded-xl border border-border bg-popover p-3 text-left text-xs leading-relaxed text-popover-foreground shadow-xl"
+              className="w-80 rounded-xl border border-border bg-popover p-3 text-left text-xs leading-relaxed text-popover-foreground shadow-sm"
             >
               <p className="font-semibold text-foreground">Percent-of-Sales &amp; Competitive Mean Reversion</p>
               <p className="mt-1 text-muted-foreground">{assumptions.methodologyNote}</p>
@@ -180,7 +180,7 @@ function ForecastAssumptionsBanner({
         {/* Inline Scenario Switcher + Live Assumed Revenue CAGR & Target OPM + 3Y/5Y Horizon */}
         <div className="flex flex-wrap items-center gap-2">
           <div
-            className="inline-flex rounded-lg border bg-card p-0.5"
+            className="inline-flex rounded-lg border border-border bg-card p-0.5"
             role="group"
             aria-label="Forecast scenario"
           >
@@ -195,7 +195,7 @@ function ForecastAssumptionsBanner({
                       onClick={() => onScenarioChange(opt.id)}
                       aria-pressed={active}
                       className={cn(
-                        "rounded-md border border-transparent px-2.5 py-1 text-[11px] font-semibold transition-colors",
+                        "rounded-md border border-transparent px-2.5 py-1 text-[11px] font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring",
                         active ? opt.activeClass : "text-muted-foreground hover:text-foreground",
                       )}
                     >
@@ -204,7 +204,7 @@ function ForecastAssumptionsBanner({
                   </TooltipTrigger>
                   <TooltipContent
                     side="top"
-                    className="w-64 rounded-lg border border-border bg-popover p-2.5 text-left text-[11px] leading-relaxed text-popover-foreground shadow-lg"
+                    className="w-64 rounded-lg border border-border bg-popover p-2.5 text-left text-[11px] leading-relaxed text-popover-foreground shadow-sm"
                   >
                     <p className="font-semibold text-foreground">{spreadInfo.label}</p>
                     <p className="mt-0.5 text-muted-foreground">{spreadInfo.rationale}</p>
@@ -217,7 +217,7 @@ function ForecastAssumptionsBanner({
           {/* Active Scenario's Assumed Revenue CAGR % and Target Operating Margin % right next to toggle */}
           <div
             data-testid="scenario-active-drivers"
-            className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-card px-2.5 py-1 font-mono text-[11px]"
+            className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-1 font-mono text-[11px] tabular-nums"
           >
             <span className="text-muted-foreground">
               Rev CAGR:{" "}
@@ -226,7 +226,7 @@ function ForecastAssumptionsBanner({
                 {assumptions.projectedSalesCagrPct.toFixed(2)}%
               </strong>
             </span>
-            <span className="text-border" aria-hidden>
+            <span className="text-border" aria-hidden="true">
               |
             </span>
             <span className="text-muted-foreground">
@@ -236,7 +236,7 @@ function ForecastAssumptionsBanner({
           </div>
 
           <div
-            className="inline-flex rounded-lg border bg-card p-0.5"
+            className="inline-flex rounded-lg border border-border bg-card p-0.5"
             role="group"
             aria-label="Forecast horizon"
           >
@@ -247,7 +247,7 @@ function ForecastAssumptionsBanner({
                 onClick={() => onHorizonChange(yrs)}
                 aria-pressed={horizon === yrs}
                 className={cn(
-                  "rounded-md px-2 py-1 font-mono text-[11px] font-semibold transition-colors",
+                  "rounded-md px-2 py-1 font-mono text-[11px] font-semibold tabular-nums transition-colors focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring",
                   horizon === yrs
                     ? "bg-primary/15 text-primary"
                     : "text-muted-foreground hover:text-foreground",
@@ -262,7 +262,7 @@ function ForecastAssumptionsBanner({
 
       {/* Key Driver Metrics Strip */}
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <div className="rounded-lg border border-border/60 bg-card/80 px-2.5 py-1.5">
+        <div className="rounded-lg border border-border bg-card px-2.5 py-2 tabular-nums">
           <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
             Sales Growth Fade
           </span>
@@ -274,7 +274,7 @@ function ForecastAssumptionsBanner({
           </span>
         </div>
 
-        <div className="rounded-lg border border-border/60 bg-card/80 px-2.5 py-1.5">
+        <div className="rounded-lg border border-border bg-card px-2.5 py-2 tabular-nums">
           <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
             {assumptions.isBankModel ? "Financing Margin %" : "OPM % Trajectory"}
           </span>
@@ -286,7 +286,7 @@ function ForecastAssumptionsBanner({
           </span>
         </div>
 
-        <div className="rounded-lg border border-border/60 bg-card/80 px-2.5 py-1.5">
+        <div className="rounded-lg border border-border bg-card px-2.5 py-2 tabular-nums">
           <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
             Projected {horizon}Y Sales CAGR
           </span>
@@ -299,7 +299,7 @@ function ForecastAssumptionsBanner({
           </span>
         </div>
 
-        <div className="rounded-lg border border-border/60 bg-card/80 px-2.5 py-1.5">
+        <div className="rounded-lg border border-border bg-card px-2.5 py-2 tabular-nums">
           <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
             Effective Tax Rate
           </span>
@@ -329,7 +329,7 @@ function ForecastAssumptionsCard({ assumptions }: { assumptions: ForecastAssumpt
         type="button"
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
-        className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-muted/35"
+        className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-muted/35 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
       >
         <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
           <BookOpen className="size-3.5 text-primary" aria-hidden />
@@ -453,7 +453,7 @@ function ExpectationBanner({ exp }: { exp: UpcomingQuarterExpectation }) {
   return (
     <div
       data-testid="upcoming-quarter-expectation"
-      className="mb-4 rounded-xl border border-primary/25 bg-primary/5 p-3.5 text-xs"
+      className="mb-4 rounded-xl border border-primary/25 bg-panel/65 p-3.5 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -578,13 +578,13 @@ function StatementCard({
               onClick={forecastControls.onToggle}
               aria-pressed={forecastControls.enabled}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors",
+                "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring",
                 forecastControls.enabled
-                  ? "border-primary bg-primary text-primary-foreground shadow-xs"
-                  : "border-primary/40 bg-primary/5 text-primary hover:bg-primary/15",
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-primary/40 bg-primary/8 text-primary hover:bg-primary/15",
               )}
             >
-              <LineChart className="size-3.5" aria-hidden />
+              <LineChart className="size-3.5" aria-hidden="true" />
               {forecastControls.enabled ? "Forecast: ON" : "Forecast P&L"}
             </button>
           ) : null}
@@ -595,11 +595,11 @@ function StatementCard({
               rel="noopener noreferrer"
               data-testid="company-financials-link"
               title={`Open official financial statements page on ${getLinkHostLabel(investorRelationsUrl)}`}
-              className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/5 px-2.5 py-1 text-[11px] font-semibold text-primary transition-colors hover:bg-primary/15"
+              className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/8 px-2.5 py-1 text-[11px] font-semibold text-primary transition-colors hover:bg-primary/15 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
             >
-              <Building2 className="size-3" aria-hidden />
+              <Building2 className="size-3" aria-hidden="true" />
               Company Financials
-              <ExternalLink className="size-3" aria-hidden />
+              <ExternalLink className="size-3" aria-hidden="true" />
             </a>
           ) : null}
           {bseFilingsUrl ? (
@@ -608,10 +608,10 @@ function StatementCard({
               target="_blank"
               rel="noopener noreferrer"
               title="Open official corporate filings on bseindia.com"
-              className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-panel/70 px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
             >
               BSE Filings
-              <ExternalLink className="size-3" aria-hidden />
+              <ExternalLink className="size-3" aria-hidden="true" />
             </a>
           ) : null}
           <span className="text-[11px] font-medium text-muted-foreground">
@@ -867,9 +867,9 @@ export function FinancialStatementsSection({
                         setActive(item.key);
                       }}
                       className={cn(
-                        "rounded-md px-3 py-1.5 font-semibold transition-colors",
+                        "rounded-md px-3 py-1.5 font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring",
                         isSelected
-                          ? "bg-card text-foreground shadow-xs"
+                          ? "bg-card text-foreground"
                           : "text-muted-foreground hover:text-foreground",
                       )}
                     >
@@ -878,7 +878,7 @@ export function FinancialStatementsSection({
                   </TooltipTrigger>
                   <TooltipContent
                     side="top"
-                    className="w-72 rounded-xl border border-border bg-popover p-3 text-left text-xs leading-relaxed text-popover-foreground shadow-xl"
+                    className="w-72 rounded-xl border border-border bg-popover p-3 text-left text-xs leading-relaxed text-popover-foreground shadow-sm"
                   >
                     <p className="font-semibold text-foreground">{item.label}</p>
                     <p className="mt-1 text-muted-foreground">{item.subtitle}</p>
@@ -896,10 +896,10 @@ export function FinancialStatementsSection({
             type="button"
             onClick={() => setShowAll((v) => !v)}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors",
+              "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring",
               showAll
                 ? "border-primary bg-primary/10 text-primary"
-                : "bg-card text-muted-foreground hover:bg-accent hover:text-foreground",
+                : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground",
             )}
           >
             <Layers className="size-3.5" aria-hidden />

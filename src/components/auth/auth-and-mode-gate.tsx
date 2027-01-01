@@ -62,30 +62,27 @@ export function LoginScreen() {
   };
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-slate-950 px-4 py-12 text-slate-50">
-      <div
-        aria-hidden
-        className="pointer-events-none absolute -top-40 left-1/2 h-[480px] w-[760px] -translate-x-1/2 rounded-full bg-blue-600/20 blur-3xl"
-      />
-
+    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-background px-4 py-12 text-foreground">
       <div className="relative z-10 w-full max-w-md">
         <div className="mb-8 text-center">
-          <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-2xl bg-blue-600 shadow-lg shadow-blue-600/30">
-            <TrendingUp className="size-6 text-white" aria-hidden />
+          <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground">
+            <TrendingUp className="size-6" aria-hidden="true" />
           </div>
-          <h1 className="font-display text-3xl font-bold tracking-tight text-white">StockSense</h1>
-          <p className="mt-2 text-sm text-slate-400">
+          <h1 translate="no" className="font-display text-3xl font-bold tracking-tight text-foreground">
+            StockSense
+          </h1>
+          <p className="mt-2 text-sm text-muted-foreground">
             Indian Equities Intelligence · Long-Term Compounding &amp; Tactical Allocation
           </p>
         </div>
 
-        <div className="rounded-3xl border border-white/10 bg-slate-900/80 p-7 shadow-2xl backdrop-blur-xl">
+        <div className="rounded-3xl border border-border bg-card p-7">
           <button
             type="button"
             onClick={() => void handleGoogleLogin()}
-            className="flex h-11 w-full items-center justify-center gap-3 rounded-xl border border-white/15 bg-white px-4 text-sm font-semibold text-slate-900 shadow-xs transition-colors hover:bg-slate-100"
+            className="flex h-11 w-full items-center justify-center gap-3 rounded-xl border border-border bg-background px-4 text-sm font-semibold text-foreground transition-colors hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
           >
-            <svg className="size-4" viewBox="0 0 24 24" aria-hidden>
+            <svg className="size-4" viewBox="0 0 24 24" aria-hidden="true">
               <path
                 fill="#4285F4"
                 d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
@@ -106,21 +103,21 @@ export function LoginScreen() {
             Continue with Google
           </button>
 
-          <div className="my-5 flex items-center gap-3 text-xs text-slate-500">
-            <span className="h-px flex-1 bg-white/10" />
+          <div className="my-5 flex items-center gap-3 text-xs text-muted-foreground">
+            <span className="h-px flex-1 bg-border" />
             <span>or continue with email</span>
-            <span className="h-px flex-1 bg-white/10" />
+            <span className="h-px flex-1 bg-border" />
           </div>
 
-          <div className="mb-6 flex rounded-full bg-slate-950/90 p-1 text-xs font-semibold">
+          <div className="mb-6 flex rounded-full border border-border bg-muted p-1 text-xs font-semibold">
             <button
               type="button"
               onClick={() => {
                 setIsSignUp(false);
                 setError(null);
               }}
-              className={`flex-1 rounded-full py-2 transition-all ${
-                !isSignUp ? "bg-blue-600 text-white shadow-sm" : "text-slate-400 hover:text-white"
+              className={`flex-1 rounded-full py-2 transition-colors focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring ${
+                !isSignUp ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
               }`}
             >
               Sign In
@@ -131,8 +128,8 @@ export function LoginScreen() {
                 setIsSignUp(true);
                 setError(null);
               }}
-              className={`flex-1 rounded-full py-2 transition-all ${
-                isSignUp ? "bg-blue-600 text-white shadow-sm" : "text-slate-400 hover:text-white"
+              className={`flex-1 rounded-full py-2 transition-colors focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring ${
+                isSignUp ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
               }`}
             >
               Create Account
@@ -142,50 +139,73 @@ export function LoginScreen() {
           <form onSubmit={handleSubmit} className="space-y-4">
             {isSignUp ? (
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-slate-300">Full Name</label>
+                <label htmlFor="auth-fullname" className="mb-1.5 block text-xs font-medium text-foreground">
+                  Full Name
+                </label>
                 <Input
+                  id="auth-fullname"
+                  name="name"
+                  autoComplete="name"
                   required
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Your full name"
-                  className="h-11 border-white/10 bg-slate-950/80 text-white placeholder:text-slate-500"
+                  placeholder="Your full name…"
+                  className="h-11 border-border bg-background text-foreground placeholder:text-muted-foreground"
                 />
               </div>
             ) : null}
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-slate-300">Email Address</label>
+              <label htmlFor="auth-email" className="mb-1.5 block text-xs font-medium text-foreground">
+                Email Address
+              </label>
               <Input
+                id="auth-email"
+                name="email"
                 type="email"
+                autoComplete="email"
+                spellCheck={false}
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="h-11 border-white/10 bg-slate-950/80 text-white placeholder:text-slate-500"
+                className="h-11 border-border bg-background text-foreground placeholder:text-muted-foreground"
               />
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-slate-300">Password</label>
+              <label htmlFor="auth-password" className="mb-1.5 block text-xs font-medium text-foreground">
+                Password
+              </label>
               <Input
+                id="auth-password"
+                name="password"
                 type="password"
+                autoComplete={isSignUp ? "new-password" : "current-password"}
                 required
                 minLength={6}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Minimum 6 characters"
-                className="h-11 border-white/10 bg-slate-950/80 text-white placeholder:text-slate-500"
+                placeholder="Minimum 6 characters…"
+                className="h-11 border-border bg-background text-foreground placeholder:text-muted-foreground"
               />
             </div>
 
             {error ? (
-              <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+              <p
+                role="alert"
+                aria-live="polite"
+                className="rounded-lg border border-negative/30 bg-negative-soft px-3 py-2 text-xs text-negative"
+              >
                 {error}
               </p>
             ) : null}
 
             {notice ? (
-              <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+              <p
+                aria-live="polite"
+                className="rounded-lg border border-positive/30 bg-positive-soft px-3 py-2 text-xs text-positive"
+              >
                 {notice}
               </p>
             ) : null}
@@ -193,15 +213,15 @@ export function LoginScreen() {
             <Button
               type="submit"
               disabled={submitting}
-              className="h-11 w-full rounded-xl bg-blue-600 font-semibold text-white hover:bg-blue-500"
+              className="h-11 w-full rounded-xl bg-primary font-semibold text-primary-foreground hover:bg-primary/90"
             >
-              <Lock className="mr-2 size-4" aria-hidden />
-              {submitting ? "Please wait..." : isSignUp ? "Create Account" : "Continue to Workspace"}
+              <Lock className="mr-2 size-4" aria-hidden="true" />
+              {submitting ? "Please wait…" : isSignUp ? "Create Account" : "Continue to Workspace"}
             </Button>
           </form>
         </div>
 
-        <p className="mt-6 text-center text-xs text-slate-500">
+        <p className="mt-6 text-center text-xs text-muted-foreground">
           Your personal watchlist and 10-stock research cache sync privately to your account.
         </p>
       </div>
@@ -215,27 +235,27 @@ export function ModePickerScreen() {
     (user?.user_metadata?.["full_name"] as string | undefined) || user?.email?.split("@")[0] || "Investor";
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center bg-slate-950 px-4 py-12 text-slate-50">
+    <div className="relative flex min-h-screen flex-col items-center justify-center bg-background px-4 py-12 text-foreground">
       <div className="absolute right-6 top-6 flex items-center gap-3">
-        <span className="hidden text-xs text-slate-400 sm:inline">{user?.email}</span>
+        <span className="hidden text-xs text-muted-foreground sm:inline">{user?.email}</span>
         <button
           type="button"
           onClick={() => void signOut()}
-          className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:border-white/25 hover:text-white"
+          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
         >
-          <LogOut className="size-3.5" aria-hidden />
+          <LogOut className="size-3.5" aria-hidden="true" />
           Sign out
         </button>
       </div>
 
       <div className="w-full max-w-3xl text-center">
-        <p className="text-xs font-semibold uppercase tracking-widest text-blue-400">
+        <p className="text-xs font-semibold uppercase tracking-widest text-primary">
           Welcome back, {displayName}
         </p>
-        <h1 className="mt-2 font-display text-3xl font-bold tracking-tight text-white sm:text-5xl">
+        <h1 className="mt-2 font-display text-3xl font-bold tracking-tight text-foreground sm:text-5xl">
           How are you allocating capital today?
         </h1>
-        <p className="mx-auto mt-3 max-w-xl text-sm text-slate-400 sm:text-base">
+        <p className="mx-auto mt-3 max-w-xl text-sm text-muted-foreground sm:text-base">
           Choose your research desk. Switch between long-term fundamental compounding and short-term price action anytime.
         </p>
 
@@ -243,56 +263,60 @@ export function ModePickerScreen() {
           <button
             type="button"
             onClick={() => setMode("investing")}
-            className="group relative flex flex-col items-center rounded-3xl border border-white/10 bg-slate-900/75 p-8 text-center transition-all duration-200 hover:-translate-y-1.5 hover:border-emerald-400/60 hover:bg-slate-900 hover:shadow-2xl hover:shadow-emerald-500/10 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-400"
+            className="group relative flex flex-col items-center rounded-3xl border border-border bg-card p-8 text-center transition-[transform,border-color] duration-200 hover:-translate-y-1 hover:border-positive/60 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
           >
-            <span className="absolute right-5 top-5 inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
-              <Sparkles className="size-3" aria-hidden />
+            <span className="absolute right-5 top-5 inline-flex items-center gap-1 rounded-full bg-positive-soft px-2.5 py-0.5 text-[11px] font-semibold text-positive">
+              <Sparkles className="size-3" aria-hidden="true" />
               Active
             </span>
 
             <img
               src="/images/investing-mode.svg"
-              alt="Investing Mode"
-              className="size-36 rounded-3xl shadow-lg transition-transform duration-200 group-hover:scale-105"
+              alt="Investing Mode illustration"
+              width={144}
+              height={144}
+              className="size-36 rounded-3xl transition-transform duration-200 group-hover:scale-105"
             />
 
-            <h2 className="mt-6 font-display text-2xl font-bold text-white group-hover:text-emerald-300">
+            <h2 className="mt-6 font-display text-2xl font-bold text-foreground group-hover:text-positive">
               Investing Mode
             </h2>
-            <p className="mt-2 text-sm leading-relaxed text-slate-400">
+            <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
               Long-term wealth creation. Analyze ROE, ROCE, debt safety, peer valuations, and persona-graded fundamentals.
             </p>
-            <span className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-400">
+            <span className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-positive">
               Enter Investing Desk
-              <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden />
+              <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
             </span>
           </button>
 
           <button
             type="button"
             onClick={() => setMode("trading")}
-            className="group relative flex flex-col items-center rounded-3xl border border-white/10 bg-slate-900/50 p-8 text-center transition-all duration-200 hover:-translate-y-1.5 hover:border-amber-400/50 hover:bg-slate-900/80 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-400"
+            className="group relative flex flex-col items-center rounded-3xl border border-border bg-card/80 p-8 text-center transition-[transform,border-color] duration-200 hover:-translate-y-1 hover:border-warning-border focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
           >
-            <span className="absolute right-5 top-5 inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
-              <Clock className="size-3" aria-hidden />
+            <span className="absolute right-5 top-5 inline-flex items-center gap-1 rounded-full bg-warning-soft px-2.5 py-0.5 text-[11px] font-semibold text-warning">
+              <Clock className="size-3" aria-hidden="true" />
               Coming Soon
             </span>
 
             <img
               src="/images/trading-mode.svg"
-              alt="Trading Mode"
-              className="size-36 rounded-3xl opacity-90 shadow-lg transition-transform duration-200 group-hover:scale-105 group-hover:opacity-100"
+              alt="Trading Mode illustration"
+              width={144}
+              height={144}
+              className="size-36 rounded-3xl opacity-90 transition-transform duration-200 group-hover:scale-105 group-hover:opacity-100"
             />
 
-            <h2 className="mt-6 font-display text-2xl font-bold text-white group-hover:text-amber-300">
+            <h2 className="mt-6 font-display text-2xl font-bold text-foreground group-hover:text-warning">
               Trading Mode
             </h2>
-            <p className="mt-2 text-sm leading-relaxed text-slate-400">
+            <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
               Short-term swing &amp; technical setups. Candlestick patterns, RSI/MACD momentum, and position-sizing tools.
             </p>
-            <span className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-amber-400">
+            <span className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-warning">
               Preview Status
-              <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden />
+              <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
             </span>
           </button>
         </div>
@@ -305,29 +329,29 @@ export function TradingComingSoonScreen() {
   const { setMode, signOut } = useAuth();
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-slate-950 px-4 py-12 text-center text-slate-50">
-      <div className="w-full max-w-lg rounded-3xl border border-white/10 bg-slate-900/85 p-8 shadow-2xl">
-        <div className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-300">
-          <Wrench className="size-7" aria-hidden />
+    <div className="flex min-h-screen flex-col items-center justify-center bg-background px-4 py-12 text-center text-foreground">
+      <div className="w-full max-w-lg rounded-3xl border border-border bg-card p-8">
+        <div className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-warning-soft text-warning">
+          <Wrench className="size-7" aria-hidden="true" />
         </div>
-        <h1 className="mt-5 font-display text-2xl font-bold text-white sm:text-3xl">
+        <h1 className="mt-5 font-display text-2xl font-bold text-foreground sm:text-3xl">
           Trading Mode is Under Development
         </h1>
-        <p className="mt-3 text-sm leading-relaxed text-slate-400">
+        <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
           Our developers are actively building the technical chart terminal, candlestick pattern scanner, and short-term risk calculator. It will roll out here soon.
         </p>
 
         <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:justify-center">
           <Button
             onClick={() => setMode("investing")}
-            className="rounded-xl bg-emerald-600 px-5 font-semibold text-white hover:bg-emerald-500"
+            className="rounded-xl bg-primary px-5 font-semibold text-primary-foreground hover:bg-primary/90"
           >
             Switch to Investing Mode
           </Button>
           <Button
             variant="outline"
             onClick={() => setMode(null)}
-            className="rounded-xl border-white/15 bg-transparent text-slate-300 hover:bg-white/5 hover:text-white"
+            className="rounded-xl border-border bg-transparent text-foreground hover:bg-accent"
           >
             Back to Mode Selector
           </Button>
@@ -336,7 +360,7 @@ export function TradingComingSoonScreen() {
         <button
           type="button"
           onClick={() => void signOut()}
-          className="mt-6 text-xs text-slate-500 hover:text-slate-300"
+          className="mt-6 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
         >
           Sign out of account
         </button>
