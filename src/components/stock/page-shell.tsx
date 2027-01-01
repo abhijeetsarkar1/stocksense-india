@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Moon, Sun } from "lucide-react";
+import { ArrowLeftRight, ChevronDown, ChevronUp, Code2, Cpu, Database, Globe, LogOut, Moon, ShieldCheck, Sun } from "lucide-react";
 import { PERSONAS, type InvestorPersona } from "@/lib/analysis";
+import { PLANNED_INDIAN_LANGUAGES } from "@/lib/lakshmi-languages";
 import { cn } from "@/lib/utils";
-import { ArrowLeftRight, LogOut } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 
 function Logo() {
@@ -38,19 +38,28 @@ export function PageShell({
   onPersonaChange?: (next: InvestorPersona) => void;
 }) {
   const [dark, setDark] = useState(false);
+  const [devNotesOpen, setDevNotesOpen] = useState(false);
   const { setMode, signOut } = useAuth();
   useEffect(() => {
-    const saved = window.localStorage.getItem("stocksense-theme");
-    const isDark = saved === "dark";
-    setDark(isDark);
-    document.documentElement.classList.toggle("dark", isDark);
+    try {
+      const saved = window.localStorage?.getItem?.("stocksense-theme");
+      const isDark = saved === "dark";
+      setDark(isDark);
+      document.documentElement.classList.toggle("dark", isDark);
+    } catch {
+      // Storage may be unavailable in restricted/private contexts
+    }
   }, []);
 
   const toggleTheme = () => {
     const next = !dark;
     setDark(next);
     document.documentElement.classList.toggle("dark", next);
-    window.localStorage.setItem("stocksense-theme", next ? "dark" : "light");
+    try {
+      window.localStorage?.setItem?.("stocksense-theme", next ? "dark" : "light");
+    } catch {
+      // Non-blocking
+    }
   };
 
   return (
@@ -127,9 +136,88 @@ export function PageShell({
       </header>
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">{children}</main>
       <footer className="border-t bg-card">
-        <div className="mx-auto w-full max-w-6xl px-4 py-5 text-center text-sm text-muted-foreground">
-          <p className="font-medium text-foreground">Educational tool. Not investment advice.</p>
-          <p className="mt-1">Market prices and charts are sourced from NSE/BSE feeds; verify figures before investing.</p>
+        <div className="mx-auto w-full max-w-6xl px-4 py-6 text-sm text-muted-foreground">
+          <div className="flex flex-col items-center justify-between gap-3 text-center sm:flex-row sm:text-left">
+            <div>
+              <p className="font-medium text-foreground">Educational tool. Not investment advice.</p>
+              <p className="mt-0.5 text-xs">
+                Market prices, financial statements, and filings are sourced from NSE/BSE feeds; verify figures before investing.
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="developer-notes-toggle"
+              aria-expanded={devNotesOpen}
+              onClick={() => setDevNotesOpen((v) => !v)}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-accent"
+            >
+              <Code2 className="size-3.5 text-primary" aria-hidden />
+              Developer Notes
+              {devNotesOpen ? (
+                <ChevronUp className="size-3.5 text-muted-foreground" aria-hidden />
+              ) : (
+                <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden />
+              )}
+            </button>
+          </div>
+
+          {devNotesOpen ? (
+            <div
+              data-testid="developer-notes-panel"
+              className="mt-4 grid gap-3 rounded-xl border bg-muted/25 p-4 text-left text-xs sm:grid-cols-3"
+            >
+              <div className="space-y-1.5">
+                <p className="flex items-center gap-1.5 font-semibold text-foreground">
+                  <Database className="size-3.5 text-primary" aria-hidden />
+                  Data &amp; Cache Architecture
+                </p>
+                <p className="leading-relaxed text-muted-foreground">
+                  Built on <strong className="text-foreground">TanStack Start</strong> + React 19 with a{" "}
+                  <strong className="text-foreground">Supabase 10-stock FIFO cache</strong> (zero upstream API
+                  calls on cache hit; oldest entry auto-evicts beyond 10 stocks) backed by a live{" "}
+                  <strong className="text-foreground">Yahoo Finance (.NS/.BO)</strong>, Screener.in, BSE official
+                  filings, and <strong className="text-foreground">Google News India RSS</strong> waterfall.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="flex items-center gap-1.5 font-semibold text-foreground">
+                  <Cpu className="size-3.5 text-primary" aria-hidden />
+                  Ask Lakshmi Hybrid Inference &amp; Languages
+                </p>
+                <p className="leading-relaxed text-muted-foreground">
+                  <strong className="text-foreground">Tier 1 (Default):</strong> Fast Cloud server function
+                  (Gemini/OpenAI when configured) with an instant zero-key deterministic metric educator fallback.{" "}
+                  <strong className="text-foreground">Tier 2 (Optional):</strong> 100% offline in-browser ~2 GB
+                  WebGPU local LLM via <code className="font-mono text-[11px]">@mlc-ai/web-llm</code>.
+                </p>
+                <p className="flex items-start gap-1 leading-relaxed text-muted-foreground">
+                  <Globe className="mt-0.5 size-3 shrink-0 text-primary" aria-hidden />
+                  <span>
+                    <strong className="text-foreground">Active:</strong> English, हिन्दी (Hindi), Hinglish.{" "}
+                    <strong className="text-foreground">Planned (Eighth Schedule):</strong>{" "}
+                    {PLANNED_INDIAN_LANGUAGES.slice(0, 8)
+                      .map((l) => l.name)
+                      .join(", ")}{" "}
+                    &amp; more.
+                  </span>
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="flex items-center gap-1.5 font-semibold text-foreground">
+                  <ShieldCheck className="size-3.5 text-positive" aria-hidden />
+                  Educational &amp; SEBI Non-Advisory Policy
+                </p>
+                <p className="leading-relaxed text-muted-foreground">
+                  All ratio grading, P&amp;L forecasts (Percent-of-Sales + Competitive Mean Reversion), and Ask
+                  Lakshmi responses are strictly educational interpretations of on-screen financial data. StockSense
+                  Invest is <strong className="text-foreground">not</strong> a SEBI-registered investment advisor and
+                  never issues personalized Buy/Sell recommendations.
+                </p>
+              </div>
+            </div>
+          ) : null}
         </div>
       </footer>
     </div>

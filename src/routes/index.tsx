@@ -7,6 +7,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { InvestorPersona } from "@/lib/analysis";
+import { AskLakshmi } from "@/components/stock/ask-lakshmi";
 import { HealthTab } from "@/components/stock/health-tab";
 import { NewsTab } from "@/components/stock/news-tab";
 import { PageShell } from "@/components/stock/page-shell";
@@ -290,6 +291,8 @@ function Index() {
           <NewsTab bundle={bundle} />
         </TabsContent>
       </Tabs>
+
+      <AskLakshmi bundle={bundle} persona={persona} onSelectStock={openStock} />
     </PageShell>
   );
 }

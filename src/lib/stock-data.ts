@@ -1,5 +1,30 @@
 import { createServerFn } from "@tanstack/react-start";
 import { createClient } from "@supabase/supabase-js";
+import { computeVerdict } from "./analysis";
+import {
+  buildEducationalGttPlan,
+  buildLakshmiSystemPrompt,
+  buildPlainGrowthDrivers,
+  buildScopeMismatchReply,
+  detectScopeMismatch,
+  generateDeterministicLakshmiReply,
+  isSameAsActiveStock,
+  type ActiveStockMeta,
+  type AdvisorProfile,
+  type InvestorGoalProfile,
+  type LakshmiBasketStock,
+  type LakshmiDiscoveryCard,
+  type LakshmiInstitutionalOwnership,
+  type LakshmiPortfolioBasket,
+  type LakshmiRecommendedStock,
+  type LakshmiScopeMismatch,
+  type LakshmiScopeMode,
+  type LakshmiStockContext,
+  type LakshmiTopFundHolder,
+  type LakshmiTraceStep,
+  type RiskBucketId,
+} from "./lakshmi-engine";
+import type { LakshmiLanguageCode } from "./lakshmi-languages";
 
 export type Ticker = string;
 
@@ -191,6 +216,7 @@ export interface StockBundle {
   asOf: string;
   fundamentals: SourceMeta;
   statements?: Sourced<FinancialStatements> | undefined;
+  institutionalOwnership?: LakshmiInstitutionalOwnership | undefined;
   peers: Sourced<PeerRow[]>;
   news: Sourced<NewsItem[]>;
   macro: Sourced<MacroItem[]>;
@@ -1305,6 +1331,7 @@ interface CachedFundamentalsEnvelope {
         }
       >
     | undefined;
+  institutionalOwnership?: LakshmiInstitutionalOwnership | undefined;
 }
 
 export function packCachedEnvelope(params: {
@@ -1314,6 +1341,7 @@ export function packCachedEnvelope(params: {
   statements?: FinancialStatements | undefined;
   sources?: CachedFundamentalsEnvelope["sources"];
   brokers?: BrokerCall[] | undefined;
+  institutionalOwnership?: LakshmiInstitutionalOwnership | undefined;
 }): CachedFundamentalsEnvelope {
   const brokerMeta: NonNullable<CachedFundamentalsEnvelope["brokerMeta"]> = {};
   for (const b of params.brokers ?? []) {
@@ -1331,6 +1359,7 @@ export function packCachedEnvelope(params: {
     statements: params.statements,
     sources: params.sources,
     brokerMeta: Object.keys(brokerMeta).length ? brokerMeta : undefined,
+    institutionalOwnership: params.institutionalOwnership,
   };
 }
 
@@ -1342,6 +1371,7 @@ export function unpackCachedEnvelope(raw: unknown): {
   statements?: FinancialStatements | undefined;
   sources?: CachedFundamentalsEnvelope["sources"];
   brokerMeta?: CachedFundamentalsEnvelope["brokerMeta"];
+  institutionalOwnership?: LakshmiInstitutionalOwnership | undefined;
 } {
   if (raw && typeof raw === "object" && (raw as { __v?: unknown }).__v === 2) {
     const env = raw as CachedFundamentalsEnvelope;
@@ -1353,6 +1383,7 @@ export function unpackCachedEnvelope(raw: unknown): {
       statements: env.statements,
       sources: env.sources,
       brokerMeta: env.brokerMeta,
+      institutionalOwnership: env.institutionalOwnership,
     };
   }
   return {
@@ -3960,6 +3991,7 @@ export const fetchLiveStockBundleFn = createServerFn({ method: "POST" })
                 syncStatus: "updated",
                 items: cachedStatements,
               },
+              institutionalOwnership: unpacked.institutionalOwnership,
               peers: {
                 source: src?.peers ? `${src.peers} · Cached` : "Industry Peers (Cached)",
                 asOf,
@@ -4007,10 +4039,11 @@ export const fetchLiveStockBundleFn = createServerFn({ method: "POST" })
     ]);
     const currentApproxPrice = liveQuote?.price ?? screenerData?.price ?? fallback.stock.price;
     const currentCompanyName = liveQuote?.companyName ?? screenerData?.name ?? fallback.stock.name;
-    const [livePeers, liveRssCalls, yahooAnalysis] = await Promise.all([
+    const [livePeers, liveRssCalls, yahooAnalysis, liveOwnership] = await Promise.all([
       fetchLivePeers(resolved, screenerData),
       fetchLiveBrokerCallsRss(currentCompanyName, resolved, currentApproxPrice),
       fetchYahooAnalystAndEarnings(resolved, currentApproxPrice, liveQuote?.dataAsOf ?? DATA_AS_OF),
+      fetchYahooInstitutionalOwnership(resolved, screenerData?.instHolding ?? fallback.stock.metrics.instHolding?.value),
     ]);
     const yahooConsensus = yahooAnalysis.calls;
 
@@ -4199,6 +4232,7 @@ export const fetchLiveStockBundleFn = createServerFn({ method: "POST" })
             brokers: brokerSource,
           },
           brokers: brokerItems,
+          institutionalOwnership: liveOwnership,
         });
 
         const { error: stockUpsertErr } = await db.from("cached_stocks").upsert(
@@ -4320,6 +4354,7 @@ export const fetchLiveStockBundleFn = createServerFn({ method: "POST" })
         syncStatus,
         items: mergedStatements,
       },
+      institutionalOwnership: liveOwnership,
       peers: {
         source: peerSource,
         asOf: dataAsOf,
@@ -4445,6 +4480,1548 @@ export async function getStockChartHistory(
       candles: buildSyntheticHistory(basePrice, ptsByRange[range]),
       interval: range === "5Y" ? "1W" : "1D",
       isLive: false,
+    };
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Market-Wide Stock Discovery Screener + "Ask Lakshmi" Server Fn     */
+/* ------------------------------------------------------------------ */
+
+export interface ScreenMarketStocksRequest {
+  query: string;
+  excludeTicker?: string | undefined;
+  sectorHint?: string | undefined;
+  styleHint?: "steady" | "growth" | "low-debt" | "dividend" | "value" | undefined;
+  riskHint?: "low" | "moderate" | "high" | undefined;
+  language?: LakshmiLanguageCode | undefined;
+}
+
+interface ScreenerCandidate {
+  ticker: string;
+  name: string;
+  sector: string;
+  price: number;
+  marketCapCr: number;
+  pe: number | null;
+  roe: number | null;
+  growth3: number | null;
+  debtEquity: number | null;
+  divYield: number | null;
+  isBank: boolean;
+  verdictLabel: string;
+}
+
+function buildLocalizedStockSummary(
+  c: ScreenerCandidate,
+  language: LakshmiLanguageCode,
+): { plainPro: string; plainRisk: string } {
+  const highRoe = (c.roe ?? 0) >= 16;
+  const strongGrowth = (c.growth3 ?? 0) >= 14;
+  const lowDebt = !c.isBank && c.debtEquity !== null && c.debtEquity <= 0.35;
+  const highPe = (c.pe ?? 0) >= 38;
+  const highDebt = !c.isBank && (c.debtEquity ?? 0) >= 0.85;
+
+  if (language === "hi") {
+    const plainPro = lowDebt
+      ? "कर्ज़ बहुत कम है और कारोबार की बुनियादी सेहत मज़बूत है"
+      : highRoe
+        ? `शेयरधारकों के पैसे पर शानदार सालाना मुनाफा (~${c.roe?.toFixed(0)}%) कमाती है`
+        : strongGrowth
+          ? `पिछले 3 साल से बिक्री तेज़ रफ़्तार (~${c.growth3?.toFixed(0)}%/साल) से बढ़ रही है`
+          : `${c.sector} सेक्टर की जानी-मानी बड़ी भारतीय कंपनी है`;
+
+    const plainRisk = highPe
+      ? `मुनाफे के मुकाबले शेयर का भाव अभी थोड़ा महंगा (~${c.pe?.toFixed(0)}x) है`
+      : highDebt
+        ? "कंपनी पर कर्ज़ का स्तर थोड़ा ऊँचा है, ब्याज लागत पर नज़र रखें"
+        : `${c.sector} सेक्टर के उतार-चढ़ाव का असर पड़ सकता है`;
+
+    return { plainPro, plainRisk };
+  }
+
+  if (language === "hi-Latn") {
+    const plainPro = lowDebt
+      ? "Company par karz bahut kam hai aur business kaafi strong aur steady hai"
+      : highRoe
+        ? `Shareholders ke paise par bahut achha saalana profit (~${c.roe?.toFixed(0)}%) kama rahi hai`
+        : strongGrowth
+          ? `Pichhle 3 saal se sales achhi speed (~${c.growth3?.toFixed(0)}%/yr) se badh rahi hai`
+          : `${c.sector} sector ki established aur badi Indian company hai`;
+
+    const plainRisk = highPe
+      ? `Abhi share price kamai ke hisaab se thoda mehnga (~${c.pe?.toFixed(0)}x) chal raha hai`
+      : highDebt
+        ? "Debt thoda zyada hai, isliye interest pressure par nazar rakhna zaroori hai"
+        : `${c.sector} sector ke normal cycles aur market dips ka asar pad sakta hai`;
+
+    return { plainPro, plainRisk };
+  }
+
+  const plainPro = lowDebt
+    ? "Very low debt gives strong safety alongside steady core profits"
+    : highRoe
+      ? `Generates strong annual profit (~${c.roe?.toFixed(0)}%) on every ₹100 of shareholders' money`
+      : strongGrowth
+        ? `Sales have expanded at a strong ~${c.growth3?.toFixed(0)}% yearly pace over the last 3 years`
+        : `Established Indian market leader in ${c.sector}`;
+
+  const plainRisk = highPe
+    ? `Share price currently carries a premium (~${c.pe?.toFixed(0)} times annual profit), leaving less margin of safety`
+    : highDebt
+      ? "Carries higher borrowings, which can squeeze profits if business slows down"
+      : `Subject to regular ${c.sector} demand cycles and broader market swings`;
+
+  return { plainPro, plainRisk };
+}
+
+function matchesSectorHint(sectorText: string, ticker: string, isBank: boolean, hint?: string): boolean {
+  if (!hint) return true;
+  const hay = `${sectorText} ${ticker}`.toLowerCase();
+  if (hint === "bank") return isBank || /bank|fin|nbfc|hdfc|icici|sbin|kotak|axis|bajaj/i.test(hay);
+  if (hint === "it") return /it\b|software|tech|tcs|infy|wipro|hcl|ltim|techm/i.test(hay);
+  if (hint === "food") return /food|qsr|delivery|swiggy|eternal|zomato|jubl|devyani|sapphire|westlife/i.test(hay);
+  if (hint === "pharma") return /pharma|health|sun|cipla|drreddy|divi|apollo/i.test(hay);
+  if (hint === "auto") return /auto|motor|maruti|tmpv|mahindra|bajaj-auto|eicher|hero/i.test(hay);
+  if (hint === "fmcg") return /fmcg|consumer|hindunilvr|itc|nestle|dabur|britannia|titan/i.test(hay);
+  if (hint === "energy") return /oil|gas|energy|power|telecom|reliance|ntpc|ongc|bharti/i.test(hay);
+  return hay.includes(hint.toLowerCase());
+}
+
+function scoreScreenerCandidates(
+  candidates: ScreenerCandidate[],
+  req: ScreenMarketStocksRequest,
+): LakshmiRecommendedStock[] {
+  const exclude = req.excludeTicker?.toUpperCase();
+  const lang = req.language ?? "en";
+
+  const filtered = candidates.filter((c) => {
+    if (exclude && c.ticker.toUpperCase() === exclude) return false;
+    return c.price > 0 && c.marketCapCr > 0;
+  });
+
+  const sectorMatches = req.sectorHint
+    ? filtered.filter((c) => matchesSectorHint(c.sector, c.ticker, c.isBank, req.sectorHint))
+    : filtered;
+  const pool = sectorMatches.length >= 2 ? sectorMatches : filtered;
+
+  const scored = pool.map((c) => {
+    let score = 0;
+    if (c.verdictLabel === "Quality at Fair Value") score += 28;
+    else if (c.verdictLabel === "Strong Business but Expensive") score += 16;
+    else if (c.verdictLabel === "Value Trap Warning") score -= 18;
+
+    if (req.sectorHint && matchesSectorHint(c.sector, c.ticker, c.isBank, req.sectorHint)) {
+      score += 30;
+    }
+
+    if (req.styleHint === "low-debt" || req.riskHint === "low") {
+      if (!c.isBank && c.debtEquity !== null && c.debtEquity <= 0.3) score += 24;
+      if ((c.roe ?? 0) >= 15) score += 12;
+      if (c.marketCapCr >= 100_000) score += 10;
+    } else if (req.styleHint === "growth" || req.riskHint === "high") {
+      score += Math.min(30, Math.max(0, (c.growth3 ?? 0) * 1.1));
+      if ((c.roe ?? 0) >= 14) score += 8;
+    } else if (req.styleHint === "dividend") {
+      score += Math.min(28, Math.max(0, (c.divYield ?? 0) * 10));
+      if ((c.roe ?? 0) >= 15) score += 10;
+    } else if (req.styleHint === "value") {
+      if (c.pe !== null && c.pe > 0 && c.pe <= 24) score += 24;
+      if ((c.roe ?? 0) >= 14) score += 10;
+    } else {
+      // Steady compounders default
+      if ((c.roe ?? 0) >= 15) score += 14;
+      if ((c.growth3 ?? 0) >= 10) score += 10;
+      if (!c.isBank && c.debtEquity !== null && c.debtEquity <= 0.5) score += 12;
+      if (c.pe !== null && c.pe > 0 && c.pe <= 35) score += 8;
+    }
+
+    return { c, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+
+  return scored.slice(0, 4).map(({ c }) => {
+    const { plainPro, plainRisk } = buildLocalizedStockSummary(c, lang);
+    return {
+      ticker: c.ticker,
+      name: c.name,
+      sector: c.sector,
+      price: Number(c.price.toFixed(2)),
+      marketCapCr: Math.round(c.marketCapCr),
+      verdictLabel: c.verdictLabel,
+      plainPro,
+      plainRisk,
+    };
+  });
+}
+
+function collectLocalScreenerCandidates(): ScreenerCandidate[] {
+  const byTicker = new Map<string, ScreenerCandidate>();
+
+  for (const s of Object.values(SAMPLE_STOCKS)) {
+    const v = computeVerdict(s, "balanced");
+    byTicker.set(s.ticker, {
+      ticker: s.ticker,
+      name: s.name,
+      sector: s.industry ?? s.sector,
+      price: s.price,
+      marketCapCr: s.marketCapCr,
+      pe: s.metrics.pe?.value ?? null,
+      roe: s.metrics.roe?.value ?? null,
+      growth3: s.metrics.revCagr3?.value ?? null,
+      debtEquity: s.metrics.debtEquity?.value ?? null,
+      divYield: s.metrics.divYield?.value ?? null,
+      isBank: s.isBank,
+      verdictLabel: v.label,
+    });
+  }
+
+  for (const p of Object.values(OTHER_PEERS)) {
+    if (byTicker.has(p.ticker) || !p.price || !p.marketCapCr) continue;
+    const ind = getIndustryForTicker(p.ticker);
+    const isBank = /BANK|FIN/i.test(p.ticker) && ind?.id !== "fintech-payments";
+    const qualityGood = (p.roe ?? 0) >= 15 && (p.debtEquity === null || p.debtEquity <= 0.6);
+    const priceFair = p.pe !== null && p.pe > 0 && p.pe <= 28;
+    const verdictLabel =
+      qualityGood && priceFair
+        ? "Quality at Fair Value"
+        : qualityGood
+          ? "Strong Business but Expensive"
+          : "Mixed";
+
+    byTicker.set(p.ticker, {
+      ticker: p.ticker,
+      name: p.name,
+      sector: ind?.label ?? ind?.sector ?? "Indian Equities (NSE)",
+      price: p.price,
+      marketCapCr: p.marketCapCr,
+      pe: p.pe,
+      roe: p.roe,
+      growth3: p.growth3,
+      debtEquity: p.debtEquity,
+      divYield: null,
+      isBank,
+      verdictLabel,
+    });
+  }
+
+  return [...byTicker.values()];
+}
+
+export const screenMarketStocksFn = createServerFn({ method: "POST" })
+  .validator((payload: ScreenMarketStocksRequest) => payload)
+  .handler(async ({ data }): Promise<LakshmiRecommendedStock[]> => {
+    const map = new Map<string, ScreenerCandidate>();
+    for (const c of collectLocalScreenerCandidates()) {
+      map.set(c.ticker, c);
+    }
+
+    // 1. Enrich with stocks already lying in Supabase 10-stock FIFO cache
+    const db = getServerSupabase();
+    if (db) {
+      try {
+        const { data: rows } = await db
+          .from("cached_stocks")
+          .select("ticker, company_name, sector, is_bank, price, market_cap_cr, fundamentals_json")
+          .limit(10);
+
+        for (const r of rows ?? []) {
+          const t = String(r.ticker).toUpperCase();
+          const unpacked = unpackCachedEnvelope(r.fundamentals_json);
+          const m = unpacked.metrics;
+          const price = Number(r.price);
+          const marketCapCr = Number(r.market_cap_cr);
+          if (!price || !marketCapCr) continue;
+
+          const cachedStock: Stock = {
+            ticker: t,
+            name: String(r.company_name),
+            sector: unpacked.industry ?? String(r.sector),
+            isBank: Boolean(r.is_bank),
+            aliases: [],
+            price,
+            marketCapCr,
+            metrics: m,
+            holding: { quarters: QUARTERS, fii: [15, 15, 15, 15], dii: [15, 15, 15, 15] },
+          };
+          const verdict = computeVerdict(cachedStock, "balanced");
+          map.set(t, {
+            ticker: t,
+            name: cachedStock.name,
+            sector: cachedStock.sector,
+            price,
+            marketCapCr,
+            pe: m.pe?.value ?? null,
+            roe: m.roe?.value ?? null,
+            growth3: m.revCagr3?.value ?? null,
+            debtEquity: m.debtEquity?.value ?? null,
+            divYield: m.divYield?.value ?? null,
+            isBank: cachedStock.isBank,
+            verdictLabel: verdict.label,
+          });
+        }
+      } catch {
+        // Non-blocking
+      }
+    }
+
+    // 2. If user searched a specific sector/theme not well covered locally, supplement via Yahoo Finance NSE search
+    const existingSectorHits = data.sectorHint
+      ? [...map.values()].filter((c) => matchesSectorHint(c.sector, c.ticker, c.isBank, data.sectorHint))
+      : [...map.values()];
+
+    if (data.sectorHint && existingSectorHits.length < 3) {
+      try {
+        const searchTerm = `${data.sectorHint} India NSE`;
+        const res = await fetch(
+          `https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(searchTerm)}&quotesCount=6&newsCount=0`,
+          { headers: YAHOO_HEADERS, signal: AbortSignal.timeout(4000) },
+        );
+        if (res.ok) {
+          const json = (await res.json()) as {
+            quotes?: Array<{ symbol?: string; longname?: string; shortname?: string; sector?: string }>;
+          };
+          const nseTickers = (json.quotes ?? [])
+            .filter((q) => q.symbol && (q.symbol.endsWith(".NS") || q.symbol.endsWith(".BO")))
+            .slice(0, 4);
+
+          if (nseTickers.length) {
+            const symList = nseTickers.map((q) => q.symbol!).join(",");
+            const qRes = await fetch(
+              `https://query2.finance.yahoo.com/v7/finance/quote?symbols=${encodeURIComponent(symList)}`,
+              { headers: YAHOO_HEADERS, signal: AbortSignal.timeout(4000) },
+            );
+            if (qRes.ok) {
+              const qJson = (await qRes.json()) as { quoteResponse?: { result?: Array<Record<string, unknown>> } };
+              for (const q of qJson.quoteResponse?.result ?? []) {
+                const cleanTicker = String(q["symbol"] ?? "").replace(/\.(NS|BO)$/i, "").toUpperCase();
+                if (!cleanTicker || map.has(cleanTicker)) continue;
+                const price = typeof q["regularMarketPrice"] === "number" ? q["regularMarketPrice"] : 0;
+                const mcap = typeof q["marketCap"] === "number" ? q["marketCap"] / 1e7 : 0;
+                if (price <= 0 || mcap <= 0) continue;
+                const name = String(q["longName"] ?? q["shortName"] ?? cleanTicker);
+                map.set(cleanTicker, {
+                  ticker: cleanTicker,
+                  name,
+                  sector: String(q["sector"] ?? data.sectorHint),
+                  price,
+                  marketCapCr: mcap,
+                  pe: typeof q["trailingPE"] === "number" ? Number(q["trailingPE"].toFixed(1)) : null,
+                  roe: null,
+                  growth3: null,
+                  debtEquity: null,
+                  divYield:
+                    typeof q["trailingAnnualDividendYield"] === "number"
+                      ? Number((q["trailingAnnualDividendYield"] * 100).toFixed(2))
+                      : null,
+                  isBank: /bank|fin/i.test(name),
+                  verdictLabel: "Mixed",
+                });
+              }
+            }
+          }
+        }
+      } catch {
+        // Non-blocking
+      }
+    }
+
+    return scoreScreenerCandidates([...map.values()], data);
+  });
+
+export async function screenMarketStocks(
+  payload: ScreenMarketStocksRequest,
+): Promise<LakshmiRecommendedStock[]> {
+  try {
+    return await screenMarketStocksFn({ data: payload });
+  } catch {
+    return scoreScreenerCandidates(collectLocalScreenerCandidates(), payload);
+  }
+}
+
+function localizedAumNote(language: LakshmiLanguageCode = "en"): string {
+  if (language === "hi") {
+    return "हर म्यूचुअल फंड स्कीम के कुल AUM में इस शेयर का सटीक % रियल-टाइम फ़ीड में सार्वजनिक नहीं होता; नीचे नवीनतम संस्थागत खुलासे दिखाए गए हैं।";
+  }
+  if (language === "hi-Latn") {
+    return "Har mutual fund scheme ke total AUM mein is stock ka exact % real-time feeds mein publicly available nahi hota; neeche latest reported institutional disclosures diye gaye hain.";
+  }
+  return "Scheme-level % of each mutual fund's total AUM is not publicly disclosed in real-time feeds; holdings reflect latest reported institutional disclosures.";
+}
+
+/**
+ * Fetches live Mutual Fund & Institutional Ownership from Yahoo Finance `quoteSummary`
+ * (`fundOwnership,institutionOwnership,majorHoldersBreakdown`) with safe fallback to
+ * institutional holding % already known on the stock. Never fabricates fund AUM %.
+ */
+async function fetchYahooInstitutionalOwnership(
+  ticker: string,
+  fallbackInstPct?: number | undefined,
+  language: LakshmiLanguageCode = "en",
+): Promise<LakshmiInstitutionalOwnership> {
+  const aumDisclosureNote = localizedAumNote(language);
+  const symbols = [`${ticker}.NS`, `${ticker}.BO`];
+
+  for (const sym of symbols) {
+    try {
+      const url = `https://query2.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(sym)}?modules=fundOwnership,institutionOwnership,majorHoldersBreakdown`;
+      const res = await fetch(url, {
+        headers: YAHOO_HEADERS,
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        quoteSummary?: {
+          result?: Array<{
+            majorHoldersBreakdown?: {
+              institutionsPercentHeld?: { raw?: number };
+              insidersPercentHeld?: { raw?: number };
+            };
+            fundOwnership?: {
+              ownershipList?: Array<{
+                organization?: string;
+                pctHeld?: { raw?: number };
+                reportDate?: { fmt?: string };
+              }>;
+            };
+            institutionOwnership?: {
+              ownershipList?: Array<{
+                organization?: string;
+                pctHeld?: { raw?: number };
+                reportDate?: { fmt?: string };
+              }>;
+            };
+          }>;
+        };
+      };
+      const result = json.quoteSummary?.result?.[0];
+      if (!result) continue;
+
+      const instRaw = result.majorHoldersBreakdown?.institutionsPercentHeld?.raw;
+      const insRaw = result.majorHoldersBreakdown?.insidersPercentHeld?.raw;
+      const parseHolders = (
+        list?: Array<{ organization?: string; pctHeld?: { raw?: number }; reportDate?: { fmt?: string } }>,
+      ): LakshmiTopFundHolder[] =>
+        (list ?? [])
+          .filter((h) => typeof h.organization === "string" && h.organization.trim().length > 0)
+          .slice(0, 3)
+          .map((h) => ({
+            name: h.organization!.trim(),
+            pctHeld: typeof h.pctHeld?.raw === "number" ? Number((h.pctHeld.raw * 100).toFixed(2)) : undefined,
+            reportDate: h.reportDate?.fmt,
+          }));
+
+      const topFunds = parseHolders(result.fundOwnership?.ownershipList);
+      const topInstitutions = parseHolders(result.institutionOwnership?.ownershipList);
+      const institutionsPctHeld =
+        typeof instRaw === "number"
+          ? Number((instRaw * 100).toFixed(1))
+          : fallbackInstPct !== undefined
+            ? Number(fallbackInstPct.toFixed(1))
+            : undefined;
+      const insidersPctHeld = typeof insRaw === "number" ? Number((insRaw * 100).toFixed(1)) : undefined;
+
+      if (topFunds.length || topInstitutions.length || institutionsPctHeld !== undefined) {
+        return {
+          institutionsPctHeld,
+          insidersPctHeld,
+          topFunds,
+          topInstitutions,
+          aumDisclosureNote,
+          isLive: topFunds.length > 0 || topInstitutions.length > 0,
+        };
+      }
+    } catch {
+      // Try next exchange suffix
+    }
+  }
+
+  return {
+    institutionsPctHeld: fallbackInstPct !== undefined ? Number(fallbackInstPct.toFixed(1)) : undefined,
+    topFunds: [],
+    topInstitutions: [],
+    aumDisclosureNote,
+    isLive: false,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Live NSE/BSE Multi-Bucket Screener (`liveScreenStocksFn`)           */
+/* ------------------------------------------------------------------ */
+
+export interface LiveScreenStocksRequest {
+  buckets: {
+    safe: number;
+    moderate: number;
+    aggressive: number;
+  };
+  totalBudgetInr: number;
+  portfolioSharePct?: number | undefined;
+  horizon?: "short" | "medium" | "long" | undefined;
+  horizonLabel?: string | undefined;
+  drawdownTolerancePct?: number | undefined;
+  targetReturnPct?: number | undefined;
+  language?: LakshmiLanguageCode | undefined;
+  excludeTicker?: string | undefined;
+}
+
+interface RichScreenerCandidate extends ScreenerCandidate {
+  opm: number | null;
+  instHolding: number | null;
+}
+
+function buildLocalizedProsAndCons(
+  c: RichScreenerCandidate,
+  bucket: RiskBucketId,
+  language: LakshmiLanguageCode,
+): { pros: [string, string]; cons: [string, string] } {
+  const roeVal = c.roe !== null ? `${c.roe.toFixed(1)}%` : null;
+  const growthVal = c.growth3 !== null ? `${c.growth3.toFixed(1)}%` : null;
+  const peVal = c.pe !== null ? `${c.pe.toFixed(1)}x` : null;
+
+  if (language === "hi") {
+    const pro1 =
+      roeVal !== null
+        ? `शेयरधारकों के हर ₹100 पर ~${roeVal} सालाना शुद्ध मुनाफा कमाती है, जो मज़बूत कारोबारी क्षमता दिखाता है।`
+        : `${c.sector} क्षेत्र की जानी-मानी कंपनी है जिसका बाज़ार आकार ₹${Math.round(c.marketCapCr).toLocaleString("en-IN")} करोड़ है।`;
+    const pro2 =
+      !c.isBank && c.debtEquity !== null && c.debtEquity <= 0.4
+        ? "कंपनी पर कर्ज़ बहुत कम है, जिससे कठिन बाज़ार में भी सुरक्षा बनी रहती है।"
+        : growthVal !== null
+          ? `पिछले 3 साल में सालाना बिक्री लगभग ${growthVal} की दर से बढ़ी है।`
+          : bucket === "safe"
+            ? "बड़े आकार और स्थिर ग्राहक आधार से उतार-चढ़ाव कम रहता है।"
+            : "लंबे समय में बढ़ती भारतीय खपत और सेक्टर की मांग से फायदा मिलता है।";
+
+    const con1 =
+      c.pe !== null && c.pe > 32
+        ? `अभी की कमाई के मुकाबले शेयर का भाव थोड़ा महंगा (${peVal}) है — एक साथ पूरा पैसा न लगाएं।`
+        : `${c.sector} सेक्टर में मंदी या प्रतिस्पर्धा बढ़ने पर कुछ तिमाहियों में मुनाफे पर दबाव आ सकता है।`;
+    const con2 =
+      bucket === "aggressive"
+        ? "तेज़ ग्रोथ शेयरों में बाज़ार गिरने पर 12%–20% का अस्थायी उतार-चढ़ाव आम बात है।"
+        : !c.isBank && c.debtEquity !== null && c.debtEquity > 0.7
+          ? "ब्याज दरें ऊँची रहने पर कर्ज़ का खर्च मुनाफे को थोड़ा सीमित कर सकता है।"
+          : "तिमाही नतीजे उम्मीद से कमज़ोर आने पर थोड़े समय के लिए भाव नीचे जा सकता है।";
+
+    return { pros: [pro1, pro2], cons: [con1, con2] };
+  }
+
+  if (language === "hi-Latn") {
+    const pro1 =
+      roeVal !== null
+        ? `Shareholders ke har ₹100 par lagbhag ${roeVal} saalana net profit banati hai — strong business efficiency.`
+        : `${c.sector} sector ki established company hai (total size ₹${Math.round(c.marketCapCr).toLocaleString("en-IN")} Cr).`;
+    const pro2 =
+      !c.isBank && c.debtEquity !== null && c.debtEquity <= 0.4
+        ? "Company par karz bahut kam hai, jo market downturn mein strong safety cushion deta hai."
+        : growthVal !== null
+          ? `Pichhle 3 saal mein sales lagbhag ${growthVal} per year ki speed se grow hui hai.`
+          : bucket === "safe"
+            ? "Large market leader hone ki wajah se earnings zyada stable aur predictable rehti hain."
+            : "India ki rising demand aur digital/consumption trend se long-term growth mil sakti hai.";
+
+    const con1 =
+      c.pe !== null && c.pe > 32
+        ? `Abhi ke profit ke mukable share price thoda mehnga (${peVal}) hai — staggered buying behtar rahegi.`
+        : `${c.sector} sector mein competition ya slowdown aane par kuch quarters mein margins par pressure aa sakta hai.`;
+    const con2 =
+      bucket === "aggressive"
+        ? "High-growth stock hone ke kaaran market correction mein 12%–20% ka temporary swing aana normal hai."
+        : !c.isBank && c.debtEquity !== null && c.debtEquity > 0.7
+          ? "Debt thoda zyada hone se high interest rates ka asar profit par pad sakta hai."
+          : "Agar aane wale quarterly results expectations se thode kamzor rahe toh short-term dip aa sakta hai.";
+
+    return { pros: [pro1, pro2], cons: [con1, con2] };
+  }
+
+  const pro1 =
+    roeVal !== null
+      ? `Earns roughly ${roeVal} yearly profit on every ₹100 of shareholders' money, showing efficient capital use.`
+      : `Established Indian player in ${c.sector} with ₹${Math.round(c.marketCapCr).toLocaleString("en-IN")} Cr market size.`;
+  const pro2 =
+    !c.isBank && c.debtEquity !== null && c.debtEquity <= 0.4
+      ? "Very low borrowings provide a wide safety cushion during economic slowdowns."
+      : growthVal !== null
+        ? `Revenue has expanded steadily at roughly ${growthVal} per year over the past 3 years.`
+        : bucket === "safe"
+          ? "Large scale and steady cash flows keep earnings relatively resilient across cycles."
+          : "Well-positioned to benefit from long-term Indian domestic demand and scale efficiencies.";
+
+  const con1 =
+    c.pe !== null && c.pe > 32
+      ? `Current share price carries a valuation premium (${peVal} annual earnings), so staggered entry is safer.`
+      : `Sensitive to ${c.sector} demand cycles and pricing competition over shorter 1–2 quarter windows.`;
+  const con2 =
+    bucket === "aggressive"
+      ? "Faster-growing businesses experience wider 12%–20% temporary swings when market sentiment cools."
+      : !c.isBank && c.debtEquity !== null && c.debtEquity > 0.7
+        ? "Carries noticeable debt, meaning higher borrowing costs can trim net profits."
+        : "Any softer-than-expected quarterly results can trigger short-term price pullbacks.";
+
+  return { pros: [pro1, pro2], cons: [con1, con2] };
+}
+
+/**
+ * Primary live Yahoo Finance India Screener query (`region: "in"` — NSI/BSE)
+ * mapped to Safe / Moderate / Aggressive bucket criteria with a 6s timeout.
+ */
+async function fetchYahooLiveScreenerBucket(bucket: RiskBucketId): Promise<RichScreenerCandidate[]> {
+  const operands: Array<Record<string, unknown>> = [
+    { operator: "eq", operands: ["region", "in"] },
+  ];
+
+  if (bucket === "safe") {
+    operands.push({ operator: "gt", operands: ["intradaymarketcap", 500_000_000_000] });
+    operands.push({ operator: "gt", operands: ["returnonequity.lasttwelvemonths", 14] });
+    operands.push({ operator: "lt", operands: ["peratio.lasttwelvemonths", 48] });
+  } else if (bucket === "moderate") {
+    operands.push({ operator: "gt", operands: ["intradaymarketcap", 100_000_000_000] });
+    operands.push({ operator: "gt", operands: ["quarterlyrevenuegrowth.quarterly", 10] });
+  } else {
+    operands.push({ operator: "gt", operands: ["intradaymarketcap", 25_000_000_000] });
+    operands.push({ operator: "gt", operands: ["quarterlyrevenuegrowth.quarterly", 15] });
+  }
+
+  try {
+    const res = await fetch("https://query2.finance.yahoo.com/v1/finance/screener", {
+      method: "POST",
+      headers: {
+        ...YAHOO_HEADERS,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        size: 12,
+        offset: 0,
+        sortField: bucket === "aggressive" ? "quarterlyrevenuegrowth.quarterly" : "intradaymarketcap",
+        sortType: "DESC",
+        quoteType: "EQUITY",
+        query: { operator: "AND", operands },
+      }),
+      signal: AbortSignal.timeout(6000),
+    });
+
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      finance?: {
+        result?: Array<{
+          quotes?: Array<Record<string, unknown>>;
+        }>;
+      };
+    };
+    const quotes = json.finance?.result?.[0]?.quotes ?? [];
+    const out: RichScreenerCandidate[] = [];
+
+    for (const q of quotes) {
+      const rawSym = String(q["symbol"] ?? "");
+      if (!rawSym.endsWith(".NS") && !rawSym.endsWith(".BO")) continue;
+      const ticker = rawSym.replace(/\.(NS|BO)$/i, "").toUpperCase();
+      const price = typeof q["regularMarketPrice"] === "number" ? q["regularMarketPrice"] : 0;
+      const mcapRaw = typeof q["marketCap"] === "number" ? q["marketCap"] : 0;
+      if (!ticker || price <= 0 || mcapRaw <= 0) continue;
+
+      const name = String(q["longName"] ?? q["shortName"] ?? ticker);
+      const indGroup = getIndustryForTicker(ticker);
+      const sector = String(q["sector"] ?? indGroup?.sector ?? "Indian Equities (NSE)");
+      const isBank = /bank|fin/i.test(`${name} ${sector}`) && indGroup?.id !== "fintech-payments";
+      const pe = typeof q["trailingPE"] === "number" ? Number(q["trailingPE"].toFixed(1)) : null;
+      const roe =
+        typeof q["returnOnEquity"] === "number"
+          ? Number((q["returnOnEquity"] * 100).toFixed(1))
+          : null;
+      const growth3 =
+        typeof q["revenueGrowth"] === "number"
+          ? Number((q["revenueGrowth"] * 100).toFixed(1))
+          : null;
+      const debtEquity =
+        typeof q["debtToEquity"] === "number"
+          ? Number((q["debtToEquity"] / 100).toFixed(2))
+          : null;
+
+      out.push({
+        ticker,
+        name,
+        sector,
+        price: Number(price.toFixed(2)),
+        marketCapCr: Math.round(mcapRaw / 1e7),
+        pe,
+        roe,
+        growth3,
+        debtEquity,
+        divYield:
+          typeof q["trailingAnnualDividendYield"] === "number"
+            ? Number((q["trailingAnnualDividendYield"] * 100).toFixed(2))
+            : null,
+        opm:
+          typeof q["operatingMargins"] === "number"
+            ? Number((q["operatingMargins"] * 100).toFixed(1))
+            : null,
+        instHolding: null,
+        isBank,
+        verdictLabel:
+          pe !== null && pe <= 28 && (roe ?? 0) >= 14
+            ? "Quality at Fair Value"
+            : (roe ?? 0) >= 15
+              ? "Strong Business but Expensive"
+              : "Mixed",
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function collectRichFallbackCandidates(): RichScreenerCandidate[] {
+  const base = collectLocalScreenerCandidates();
+  return base.map((c) => {
+    const sample = SAMPLE_STOCKS[c.ticker];
+    const other = OTHER_PEERS[c.ticker];
+    return {
+      ...c,
+      opm: sample?.metrics.opm?.value ?? other?.opm ?? null,
+      instHolding: sample?.metrics.instHolding?.value ?? null,
+    };
+  });
+}
+
+function scoreCandidateForBucket(c: RichScreenerCandidate, bucket: RiskBucketId): number {
+  let score = 0;
+  if (bucket === "safe") {
+    if (c.marketCapCr >= 250_000) score += 28;
+    else if (c.marketCapCr >= 50_000) score += 16;
+    else score -= 12;
+    if ((c.roe ?? 0) >= 14) score += 22;
+    if (!c.isBank && c.debtEquity !== null && c.debtEquity <= 0.4) score += 20;
+    if (c.isBank && c.marketCapCr >= 400_000) score += 16;
+    if (c.pe !== null && c.pe > 0 && c.pe <= 35) score += 14;
+    if ((c.divYield ?? 0) >= 1.0) score += 8;
+    if (c.verdictLabel === "Value Trap Warning") score -= 35;
+  } else if (bucket === "moderate") {
+    if (c.marketCapCr >= 40_000) score += 16;
+    if ((c.growth3 ?? 0) >= 11 && (c.growth3 ?? 0) <= 28) score += 24;
+    else if ((c.growth3 ?? 0) >= 8) score += 12;
+    if ((c.roe ?? 0) >= 14) score += 18;
+    if ((c.opm ?? 0) >= 14) score += 12;
+    if (c.verdictLabel === "Quality at Fair Value") score += 18;
+    if (c.verdictLabel === "Value Trap Warning") score -= 25;
+  } else {
+    // Aggressive / High-Growth bucket
+    const g = c.growth3 ?? 0;
+    if (g >= 20) score += 34;
+    else if (g >= 15) score += 22;
+    else if (g >= 11) score += 10;
+    if (!c.isBank && (c.debtEquity === null || c.debtEquity <= 0.8)) score += 14;
+    if (c.marketCapCr >= 10_000 && c.marketCapCr <= 450_000) score += 12;
+    if (c.verdictLabel === "Value Trap Warning") score -= 18;
+  }
+  return score;
+}
+
+function selectUncorrelatedStocksForBucket(
+  pool: RichScreenerCandidate[],
+  bucket: RiskBucketId,
+  desiredCount: number,
+  usedTickers: Set<string>,
+): RichScreenerCandidate[] {
+  const ranked = pool
+    .filter((c) => !usedTickers.has(c.ticker) && c.price > 0 && c.marketCapCr > 0)
+    .map((c) => ({ c, score: scoreCandidateForBucket(c, bucket) }))
+    .sort((a, b) => b.score - a.score);
+
+  const picked: RichScreenerCandidate[] = [];
+  const usedSectors = new Set<string>();
+
+  // Pass 1: strictly uncorrelated sectors inside this bucket
+  for (const { c } of ranked) {
+    const sectorKey = c.sector.toLowerCase().split(/[(&/]/)[0]?.trim() ?? c.sector.toLowerCase();
+    if (usedSectors.has(sectorKey)) continue;
+    picked.push(c);
+    usedSectors.add(sectorKey);
+    usedTickers.add(c.ticker);
+    if (picked.length >= desiredCount) return picked;
+  }
+
+  // Pass 2: if pool has fewer unique sectors than desiredCount, fill remaining unique tickers
+  for (const { c } of ranked) {
+    if (usedTickers.has(c.ticker)) continue;
+    picked.push(c);
+    usedTickers.add(c.ticker);
+    if (picked.length >= desiredCount) break;
+  }
+  return picked;
+}
+
+function splitBucketRupees(budgetInr: number, count: number): number[] {
+  if (count <= 0) return [];
+  if (count === 1) return [Math.round(budgetInr)];
+  const weights = count === 2 ? [0.55, 0.45] : [0.4, 0.35, 0.25];
+  const out: number[] = [];
+  let remaining = Math.round(budgetInr);
+  for (let i = 0; i < count; i++) {
+    if (i === count - 1) {
+      out.push(Math.max(0, remaining));
+    } else {
+      const share = Math.round((budgetInr * (weights[i] ?? 1 / count)) / 100) * 100;
+      const clampedShare = Math.min(remaining, Math.max(100, share));
+      out.push(clampedShare);
+      remaining -= clampedShare;
+    }
+  }
+  return out;
+}
+
+async function assemblePortfolioBasket(
+  req: LiveScreenStocksRequest,
+  poolsByBucket: Record<RiskBucketId, RichScreenerCandidate[]>,
+  sourceLabel: string,
+  fetchLiveOwnership: boolean,
+  initialTraceSteps: LakshmiTraceStep[] = [],
+): Promise<LakshmiPortfolioBasket> {
+  const language: LakshmiLanguageCode = req.language ?? "en";
+  const usedTickers = new Set<string>();
+  const activeBuckets: Array<{ id: RiskBucketId; budgetInr: number }> = (
+    [
+      { id: "safe" as const, budgetInr: Math.max(0, Math.round(req.buckets.safe)) },
+      { id: "moderate" as const, budgetInr: Math.max(0, Math.round(req.buckets.moderate)) },
+      { id: "aggressive" as const, budgetInr: Math.max(0, Math.round(req.buckets.aggressive)) },
+    ]
+  ).filter((b) => b.budgetInr > 0);
+
+  const totalInvestmentInr =
+    activeBuckets.reduce((sum, b) => sum + b.budgetInr, 0) || Math.max(1000, Math.round(req.totalBudgetInr));
+
+  const selectStart = Date.now();
+  // Choose 2–3 distinct uncorrelated stocks per active bucket (NEVER 1 stock per bucket)
+  const selections = activeBuckets.map((b) => {
+    const desiredCount = b.budgetInr >= 15_000 ? 3 : 2;
+    const picked = selectUncorrelatedStocksForBucket(poolsByBucket[b.id], b.id, desiredCount, usedTickers);
+    return { ...b, picked };
+  });
+  const selectDurationMs = Date.now() - selectStart;
+
+  // Optionally refresh live prices via Yahoo v7/finance/quote + live MF/Institutional ownership in parallel
+  const allPicked = selections.flatMap((s) => s.picked);
+  const distinctSectors = new Set(allPicked.map((c) => c.sector)).size;
+  const liveQuotePrices = new Map<string, number>();
+  const ownershipMap = new Map<string, LakshmiInstitutionalOwnership>();
+
+  const enrichStart = Date.now();
+  if (fetchLiveOwnership && allPicked.length > 0) {
+    const syms = allPicked.map((c) => `${c.ticker}.NS`).join(",");
+    const [quoteRes, ownershipEntries] = await Promise.all([
+      fetch(`https://query2.finance.yahoo.com/v7/finance/quote?symbols=${encodeURIComponent(syms)}`, {
+        headers: YAHOO_HEADERS,
+        signal: AbortSignal.timeout(4000),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      Promise.all(
+        allPicked.map(async (c) => {
+          const own = await fetchYahooInstitutionalOwnership(c.ticker, c.instHolding ?? undefined, language);
+          return [c.ticker, own] as const;
+        }),
+      ),
+    ]);
+
+    const qResults: Array<Record<string, unknown>> =
+      (quoteRes as { quoteResponse?: { result?: Array<Record<string, unknown>> } } | null)?.quoteResponse?.result ?? [];
+    for (const q of qResults) {
+      const t = String(q["symbol"] ?? "").replace(/\.(NS|BO)$/i, "").toUpperCase();
+      const px = typeof q["regularMarketPrice"] === "number" ? q["regularMarketPrice"] : 0;
+      if (t && px > 0) liveQuotePrices.set(t, Number(px.toFixed(2)));
+    }
+    for (const [t, own] of ownershipEntries) {
+      ownershipMap.set(t, own);
+    }
+  }
+  const enrichDurationMs = Date.now() - enrichStart;
+  const liveOwnCount = [...ownershipMap.values()].filter((o) => o.isLive).length;
+
+  const buckets: LakshmiPortfolioBasket["buckets"] = selections.map((sel) => {
+    const allocs = splitBucketRupees(sel.budgetInr, sel.picked.length);
+    const stocks: LakshmiBasketStock[] = sel.picked.map((c, idx) => {
+      const allocationInr = allocs[idx] ?? Math.round(sel.budgetInr / Math.max(1, sel.picked.length));
+      const price = liveQuotePrices.get(c.ticker) ?? c.price;
+      const bucketWeightPct = sel.budgetInr > 0 ? Number(((allocationInr / sel.budgetInr) * 100).toFixed(1)) : 0;
+      const portfolioWeightPct =
+        totalInvestmentInr > 0 ? Number(((allocationInr / totalInvestmentInr) * 100).toFixed(1)) : 0;
+      const { pros, cons } = buildLocalizedProsAndCons(c, sel.id, language);
+      const ownership: LakshmiInstitutionalOwnership = ownershipMap.get(c.ticker) ?? {
+        institutionsPctHeld: c.instHolding ?? undefined,
+        topFunds: [],
+        topInstitutions: [],
+        aumDisclosureNote: localizedAumNote(language),
+        isLive: false,
+      };
+
+      return {
+        ticker: c.ticker,
+        name: c.name,
+        sector: c.sector,
+        bucket: sel.id,
+        price,
+        marketCapCr: c.marketCapCr,
+        allocationInr,
+        bucketWeightPct,
+        portfolioWeightPct,
+        verdictLabel: c.verdictLabel,
+        growthDrivers: buildPlainGrowthDrivers(
+          { name: c.name, sector: c.sector, isBank: c.isBank, growth3: c.growth3, roe: c.roe },
+          language,
+        ),
+        pros,
+        cons,
+        ownership,
+        gttPlan: buildEducationalGttPlan(price, sel.id, language),
+      };
+    });
+
+    return {
+      id: sel.id,
+      budgetInr: sel.budgetInr,
+      weightPct: totalInvestmentInr > 0 ? Number(((sel.budgetInr / totalInvestmentInr) * 100).toFixed(1)) : 0,
+      stocks,
+    };
+  });
+
+  const researchTrace: LakshmiTraceStep[] = [
+    ...initialTraceSteps,
+    {
+      id: "diversify-buckets",
+      label: "Enforced sector-uncorrelated bucket allocation",
+      detail: `Selected ${allPicked.length} distinct NSE stocks across ${distinctSectors} sectors (${buckets.length} risk buckets, ₹${totalInvestmentInr.toLocaleString("en-IN")} total)`,
+      status: "done",
+      durationMs: selectDurationMs,
+    },
+    {
+      id: "enrich-gtt",
+      label: "Refreshed quotes, MF ownership & GTT stop-loss bands",
+      detail:
+        liveQuotePrices.size > 0 || liveOwnCount > 0
+          ? `Fetched ${liveQuotePrices.size} live NSE quotes & ${liveOwnCount} institutional ownership feeds; computed 5–14% volatility GTT bands`
+          : `Used verified NSE reference quotes & computed bucket-calibrated 5–14% trailing GTT stop-loss bands`,
+      status: liveQuotePrices.size > 0 || liveOwnCount > 0 ? "done" : "fallback",
+      durationMs: enrichDurationMs,
+    },
+  ];
+
+  return {
+    totalInvestmentInr,
+    portfolioSharePct: req.portfolioSharePct,
+    horizonLabel: req.horizonLabel ?? (req.horizon === "short" ? "under 1 year" : req.horizon === "medium" ? "1–3 years" : "3–5+ years"),
+    drawdownTolerancePct: req.drawdownTolerancePct,
+    sourceLabel,
+    researchTrace,
+    buckets,
+  };
+}
+
+export const liveScreenStocksFn = createServerFn({ method: "POST" })
+  .validator((payload: LiveScreenStocksRequest) => payload)
+  .handler(async ({ data }): Promise<LakshmiPortfolioBasket> => {
+    const screenStart = Date.now();
+    const fallbackPool = collectRichFallbackCandidates();
+    const sharedMap = new Map<string, RichScreenerCandidate>();
+    for (const c of fallbackPool) sharedMap.set(c.ticker, c);
+
+    // Pull any freshly cached Supabase stocks into the shared pool
+    let supabaseCount = 0;
+    const db = getServerSupabase();
+    if (db) {
+      try {
+        const { data: rows } = await db
+          .from("cached_stocks")
+          .select("ticker, company_name, sector, is_bank, price, market_cap_cr, fundamentals_json")
+          .limit(10);
+
+        for (const r of rows ?? []) {
+          const t = String(r.ticker).toUpperCase();
+          const unpacked = unpackCachedEnvelope(r.fundamentals_json);
+          const m = unpacked.metrics;
+          const price = Number(r.price);
+          const marketCapCr = Number(r.market_cap_cr);
+          if (!price || !marketCapCr) continue;
+
+          const cachedStock: Stock = {
+            ticker: t,
+            name: String(r.company_name),
+            sector: unpacked.industry ?? String(r.sector),
+            isBank: Boolean(r.is_bank),
+            aliases: [],
+            price,
+            marketCapCr,
+            metrics: m,
+            holding: { quarters: QUARTERS, fii: [15, 15, 15, 15], dii: [15, 15, 15, 15] },
+          };
+          const verdict = computeVerdict(cachedStock, "balanced");
+          sharedMap.set(t, {
+            ticker: t,
+            name: cachedStock.name,
+            sector: cachedStock.sector,
+            price,
+            marketCapCr,
+            pe: m.pe?.value ?? null,
+            roe: m.roe?.value ?? null,
+            growth3: m.revCagr3?.value ?? null,
+            debtEquity: m.debtEquity?.value ?? null,
+            divYield: m.divYield?.value ?? null,
+            opm: m.opm?.value ?? null,
+            instHolding: m.instHolding?.value ?? null,
+            isBank: cachedStock.isBank,
+            verdictLabel: verdict.label,
+          });
+          supabaseCount += 1;
+        }
+      } catch {
+        // Non-blocking
+      }
+    }
+
+    // Query Yahoo Finance's live India screener endpoint in parallel for each active bucket
+    const [liveSafe, liveMod, liveAgg] = await Promise.all([
+      data.buckets.safe > 0 ? fetchYahooLiveScreenerBucket("safe") : Promise.resolve([]),
+      data.buckets.moderate > 0 ? fetchYahooLiveScreenerBucket("moderate") : Promise.resolve([]),
+      data.buckets.aggressive > 0 ? fetchYahooLiveScreenerBucket("aggressive") : Promise.resolve([]),
+    ]);
+    const screenDurationMs = Date.now() - screenStart;
+
+    const mergePool = (liveList: RichScreenerCandidate[]): RichScreenerCandidate[] => {
+      const m = new Map<string, RichScreenerCandidate>(sharedMap);
+      for (const item of liveList) {
+        const existing = m.get(item.ticker);
+        m.set(item.ticker, {
+          ...(existing ?? item),
+          ...item,
+          roe: item.roe ?? existing?.roe ?? null,
+          growth3: item.growth3 ?? existing?.growth3 ?? null,
+          debtEquity: item.debtEquity ?? existing?.debtEquity ?? null,
+          instHolding: item.instHolding ?? existing?.instHolding ?? null,
+        });
+      }
+      return [...m.values()];
+    };
+
+    const liveTotal = liveSafe.length + liveMod.length + liveAgg.length;
+    const usedLiveYahoo = liveTotal > 0;
+    const sourceLabel = usedLiveYahoo
+      ? "Live Yahoo NSE/BSE Screener + Supabase Cache"
+      : "Supabase Cache + NSE Market Screener";
+
+    const initialTrace: LakshmiTraceStep[] = [
+      {
+        id: "screen-live",
+        label: "Queried Yahoo Finance India Screener & Supabase FIFO cache",
+        detail: usedLiveYahoo
+          ? `Scanned ${liveTotal} live NSE/BSE screener matches + ${supabaseCount} Supabase cached stocks + ${fallbackPool.length} verified fundamentals`
+          : `Yahoo screener timed out/rate-limited; screened ${supabaseCount} Supabase cached stocks + ${fallbackPool.length} verified NSE fundamentals`,
+        status: usedLiveYahoo ? "done" : "fallback",
+        durationMs: screenDurationMs,
+      },
+    ];
+
+    return assemblePortfolioBasket(
+      data,
+      {
+        safe: mergePool(liveSafe),
+        moderate: mergePool(liveMod),
+        aggressive: mergePool(liveAgg),
+      },
+      sourceLabel,
+      true,
+      initialTrace,
+    );
+  });
+
+export async function liveScreenStocks(
+  payload: LiveScreenStocksRequest,
+): Promise<LakshmiPortfolioBasket> {
+  try {
+    return await liveScreenStocksFn({ data: payload });
+  } catch {
+    const localPool = collectRichFallbackCandidates();
+    return assemblePortfolioBasket(
+      payload,
+      { safe: localPool, moderate: localPool, aggressive: localPool },
+      "NSE Market Screener",
+      false,
+      [
+        {
+          id: "screen-fallback",
+          label: "Screened verified NSE/BSE fundamentals pool",
+          detail: `Evaluated ${localPool.length} NSE equities across Safe, Moderate & Aggressive bucket rules`,
+          status: "fallback",
+        },
+      ],
+    );
+  }
+}
+
+const NON_TICKER_ACRONYMS = new Set([
+  "PE",
+  "PEG",
+  "PB",
+  "ROE",
+  "ROCE",
+  "ROA",
+  "EBITDA",
+  "EBIT",
+  "EBT",
+  "PAT",
+  "OPM",
+  "CAGR",
+  "NPA",
+  "GNPA",
+  "NNPA",
+  "CAR",
+  "CRAR",
+  "NIM",
+  "NII",
+  "CFO",
+  "FCF",
+  "EPS",
+  "FII",
+  "DII",
+  "GTT",
+  "AUM",
+  "SEBI",
+  "NSE",
+  "BSE",
+  "SIP",
+  "ETF",
+  "IPO",
+  "DMA",
+  "SMA",
+  "EMA",
+  "RSI",
+  "MACD",
+  "INR",
+  "USD",
+  "GDP",
+  "RBI",
+  "SAFE",
+  "MODERATE",
+  "AGGRESSIVE",
+  "HIGH",
+  "LOW",
+  "BUY",
+  "SELL",
+  "HOLD",
+  "RISK",
+  "STOCK",
+  "STOCKS",
+  "SHARE",
+  "SHARES",
+  "PRICE",
+  "GOAL",
+  "YEAR",
+  "YEARS",
+  "SAAL",
+  "BASKET",
+  "MODE",
+  "WEALTH",
+  "ANALYST",
+  "INDIA",
+  "INDIAN",
+  "LIMITED",
+  "BANK",
+  "BANKS",
+  "TECH",
+  "PHARMA",
+  "AUTO",
+  "FMCG",
+  "ENERGY",
+  "FOOD",
+  "BEST",
+  "GOOD",
+  "THIS",
+  "HERE",
+  "WHAT",
+  "WHEN",
+  "WHY",
+  "HOW",
+  "WITH",
+  "FROM",
+  "ABOUT",
+  "SHOULD",
+  "COULD",
+  "WOULD",
+  "PLEASE",
+  "EXPLAIN",
+  "COMPARE",
+  "SUGGEST",
+  "BUILD",
+]);
+
+function escapeRegexLiteral(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Scans a user's question for any known NSE/BSE ticker, company name, or alias
+ * (sourced centrally from SAMPLE_STOCKS, OTHER_PEERS, and EXTRA_TICKER_ALIASES).
+ * When `excludeActiveStock` is provided, matches referring to the active stock's
+ * ticker, company name, or aliases are ignored.
+ */
+export function findMentionedKnownTicker(
+  question: string,
+  excludeActiveStock?: ActiveStockMeta | undefined,
+): string | null {
+  const q = question.trim();
+  if (!q) return null;
+
+  const isExcluded = (ticker: string, matchedLabel: string): boolean => {
+    if (!excludeActiveStock) return false;
+    return (
+      isSameAsActiveStock(ticker, excludeActiveStock) ||
+      isSameAsActiveStock(matchedLabel, excludeActiveStock)
+    );
+  };
+
+  // 1. Check SAMPLE_STOCKS tickers, aliases, and distinctive company names
+  for (const stock of Object.values(SAMPLE_STOCKS)) {
+    const terms = new Set<string>([stock.ticker, stock.name, ...stock.aliases]);
+    const cleanName = stock.name
+      .replace(/\b(Limited|Ltd\.?|India|Industries|Corporation|Services|Enterprises)\b/gi, "")
+      .trim();
+    if (cleanName.length >= 4) terms.add(cleanName);
+
+    for (const term of terms) {
+      const cleaned = term.trim();
+      if (cleaned.length < 3 || NON_TICKER_ACRONYMS.has(cleaned.toUpperCase())) continue;
+      const re = new RegExp(`(?<![A-Za-z0-9])${escapeRegexLiteral(cleaned)}(?![A-Za-z0-9])`, "i");
+      if (re.test(q)) {
+        if (isExcluded(stock.ticker, cleaned)) return null;
+        return stock.ticker;
+      }
+    }
+  }
+
+  // 2. Check OTHER_PEERS tickers and company names
+  for (const peer of Object.values(OTHER_PEERS)) {
+    const terms = new Set<string>([peer.ticker, peer.name]);
+    const cleanName = peer.name
+      .replace(/\b(Limited|Ltd\.?|India|Industries|Corporation|Services|Enterprises)\b/gi, "")
+      .trim();
+    if (cleanName.length >= 4) terms.add(cleanName);
+
+    for (const term of terms) {
+      const cleaned = term.trim();
+      if (cleaned.length < 3 || NON_TICKER_ACRONYMS.has(cleaned.toUpperCase())) continue;
+      const re = new RegExp(`(?<![A-Za-z0-9])${escapeRegexLiteral(cleaned)}(?![A-Za-z0-9])`, "i");
+      if (re.test(q)) {
+        if (isExcluded(peer.ticker, cleaned)) return null;
+        return peer.ticker;
+      }
+    }
+  }
+
+  // 3. Check EXTRA_TICKER_ALIASES (e.g., Zomato -> ETERNAL, Tata Motors -> TMPV, Swiggy -> SWIGGY)
+  for (const [aliasKey, mappedTicker] of Object.entries(EXTRA_TICKER_ALIASES)) {
+    if (aliasKey.length < 3 || NON_TICKER_ACRONYMS.has(aliasKey.toUpperCase())) continue;
+    const re = new RegExp(`(?<![A-Za-z0-9])${escapeRegexLiteral(aliasKey)}(?![A-Za-z0-9])`, "i");
+    if (re.test(q)) {
+      if (isExcluded(mappedTicker, aliasKey)) return null;
+      return mappedTicker;
+    }
+  }
+
+  // 4. Check explicit ALL-CAPS NSE ticker symbols (4-15 chars, e.g. EICHERMOT, BAJFINANCE, MARUTI)
+  const capsMatches = q.matchAll(/\b([A-Z][A-Z0-9&]{3,14})\b/g);
+  for (const m of capsMatches) {
+    const sym = m[1];
+    if (!sym || NON_TICKER_ACRONYMS.has(sym)) continue;
+    if (isExcluded(sym, sym)) return null;
+    return sym;
+  }
+
+  return null;
+}
+
+export interface LakshmiChatTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface AskLakshmiRequest {
+  question: string;
+  language: LakshmiLanguageCode;
+  mode: LakshmiScopeMode;
+  stockContext?: LakshmiStockContext | undefined;
+  activeStockMeta?: ActiveStockMeta | undefined;
+  mentionedOtherTicker?: string | null | undefined;
+  history?: LakshmiChatTurn[] | undefined;
+  advisorProfile?: AdvisorProfile | undefined;
+  investorProfile?: InvestorGoalProfile | undefined;
+  compareContext?: LakshmiStockContext | undefined;
+  screenedStocks?: LakshmiRecommendedStock[] | undefined;
+  portfolioBasket?: LakshmiPortfolioBasket | undefined;
+}
+
+export interface AskLakshmiResponse {
+  answer: string;
+  engine: "gemini" | "openai" | "rule-grounded";
+  modelLabel: string;
+  quickReplies?: string[] | undefined;
+  discoveryCard?: LakshmiDiscoveryCard | undefined;
+  recommendedStocks?: LakshmiRecommendedStock[] | undefined;
+  portfolioBasket?: LakshmiPortfolioBasket | undefined;
+  updatedProfile?: InvestorGoalProfile | undefined;
+  updatedAdvisorProfile?: AdvisorProfile | undefined;
+  researchTrace?: LakshmiTraceStep[] | undefined;
+  scopeMismatch?: LakshmiScopeMismatch | undefined;
+}
+
+export const askLakshmiServerFn = createServerFn({ method: "POST" })
+  .validator((payload: AskLakshmiRequest) => payload)
+  .handler(async ({ data }): Promise<AskLakshmiResponse> => {
+    const question = (data.question ?? "").trim();
+    const scopeMode: LakshmiScopeMode = data.mode ?? (data.stockContext ? "stock-only" : "all-stocks");
+    // Strict scope isolation: in Wealth Manager ("all-stocks") mode, NEVER use background stockContext!
+    const effectiveStockContext = scopeMode === "stock-only" ? data.stockContext : undefined;
+    const activeMeta: ActiveStockMeta | undefined =
+      scopeMode === "stock-only"
+        ? (data.activeStockMeta ??
+          (effectiveStockContext
+            ? {
+                ticker: effectiveStockContext.ticker,
+                companyName: effectiveStockContext.companyName,
+                aliases: effectiveStockContext.aliases,
+              }
+            : undefined))
+        : undefined;
+
+    const detectedOtherTicker =
+      data.mentionedOtherTicker !== undefined
+        ? data.mentionedOtherTicker
+        : findMentionedKnownTicker(question, scopeMode === "stock-only" ? activeMeta : undefined);
+
+    // Enforce real-time scope-mismatch guardrails BEFORE calling any LLM or fallback
+    const mismatch = detectScopeMismatch({
+      question,
+      mode: scopeMode,
+      activeStock: activeMeta,
+      mentionedOtherTicker: detectedOtherTicker,
+    });
+    if (mismatch) {
+      const guarded = buildScopeMismatchReply(mismatch, data.language, activeMeta);
+      return {
+        answer: guarded.answer,
+        engine: "rule-grounded",
+        modelLabel: "Scope Guardrail",
+        updatedAdvisorProfile: data.advisorProfile,
+        scopeMismatch: guarded.scopeMismatch,
+      };
+    }
+
+    const deterministic = generateDeterministicLakshmiReply(
+      question || (scopeMode === "stock-only" ? "Explain this stock's health" : "Help me plan a portfolio"),
+      effectiveStockContext,
+      data.language,
+      {
+        mode: scopeMode,
+        activeStockMeta: activeMeta,
+        mentionedOtherTicker: detectedOtherTicker,
+        advisorProfile: data.advisorProfile,
+        investorProfile: data.investorProfile,
+        compareContext: scopeMode === "all-stocks" ? data.compareContext : undefined,
+        screenedStocks: scopeMode === "all-stocks" ? data.screenedStocks : undefined,
+        portfolioBasket: scopeMode === "all-stocks" ? data.portfolioBasket : undefined,
+      },
+    );
+
+    if (!question || deterministic.scopeMismatch) {
+      return {
+        answer: deterministic.answer,
+        engine: "rule-grounded",
+        modelLabel: deterministic.scopeMismatch ? "Scope Guardrail" : "Wealth Guide Engine",
+        quickReplies: deterministic.quickReplies,
+        discoveryCard: deterministic.discoveryCard,
+        recommendedStocks: deterministic.recommendedStocks,
+        portfolioBasket: deterministic.portfolioBasket,
+        updatedProfile: deterministic.updatedProfile,
+        updatedAdvisorProfile: deterministic.updatedAdvisorProfile,
+        researchTrace: deterministic.researchTrace,
+        scopeMismatch: deterministic.scopeMismatch,
+      };
+    }
+
+    const systemPrompt = buildLakshmiSystemPrompt(effectiveStockContext, data.language, {
+      mode: scopeMode,
+      advisorProfile: deterministic.updatedAdvisorProfile ?? data.advisorProfile,
+      investorProfile: deterministic.updatedProfile ?? data.investorProfile,
+      compareContext: scopeMode === "all-stocks" ? data.compareContext : undefined,
+      screenedStocks: scopeMode === "all-stocks" ? data.screenedStocks : undefined,
+      portfolioBasket: scopeMode === "all-stocks" ? data.portfolioBasket : undefined,
+    });
+    // Pass full multi-turn conversation history (capped only at 24 turns to prevent token overflow)
+    const fullHistory = (data.history ?? []).slice(-24);
+
+    // Tier 1A: Google Gemini API (when GEMINI_API_KEY is configured)
+    const geminiKey = readServerEnvVar("GEMINI_API_KEY");
+    if (geminiKey) {
+      try {
+        const contents = [
+          ...fullHistory.map((m) => ({
+            role: m.role === "assistant" ? "model" : "user",
+            parts: [{ text: m.content }],
+          })),
+          { role: "user", parts: [{ text: question }] },
+        ];
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents,
+              generationConfig: { temperature: 0.35, maxOutputTokens: 580 },
+            }),
+            signal: AbortSignal.timeout(12_000),
+          },
+        );
+        if (res.ok) {
+          const json = (await res.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const text = json.candidates?.[0]?.content?.parts
+            ?.map((p) => p.text ?? "")
+            .join("")
+            .trim();
+          if (text) {
+            return {
+              answer: text,
+              engine: "gemini",
+              modelLabel: "Gemini 2.0 Flash (Cloud)",
+              quickReplies: deterministic.quickReplies,
+              discoveryCard: deterministic.discoveryCard,
+              recommendedStocks: deterministic.recommendedStocks,
+              portfolioBasket: deterministic.portfolioBasket,
+              updatedProfile: deterministic.updatedProfile,
+              updatedAdvisorProfile: deterministic.updatedAdvisorProfile,
+              researchTrace: deterministic.researchTrace,
+            };
+          }
+        }
+      } catch {
+        // Fall through cleanly to OpenAI or rule-grounded wealth engine
+      }
+    }
+
+    // Tier 1B: OpenAI API (when OPENAI_API_KEY is configured)
+    const openaiKey = readServerEnvVar("OPENAI_API_KEY");
+    if (openaiKey) {
+      try {
+        const messages = [
+          { role: "system", content: systemPrompt },
+          ...fullHistory.map((m) => ({ role: m.role, content: m.content })),
+          { role: "user", content: question },
+        ];
+        const res = await fetch("https://api.openai.com/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${openaiKey}`,
+          },
+          body: JSON.stringify({
+            model: "gpt-4o-mini",
+            messages,
+            temperature: 0.35,
+            max_tokens: 580,
+          }),
+          signal: AbortSignal.timeout(12_000),
+        });
+        if (res.ok) {
+          const json = (await res.json()) as {
+            choices?: Array<{ message?: { content?: string } }>;
+          };
+          const text = json.choices?.[0]?.message?.content?.trim();
+          if (text) {
+            return {
+              answer: text,
+              engine: "openai",
+              modelLabel: "GPT-4o mini (Cloud)",
+              quickReplies: deterministic.quickReplies,
+              discoveryCard: deterministic.discoveryCard,
+              recommendedStocks: deterministic.recommendedStocks,
+              portfolioBasket: deterministic.portfolioBasket,
+              updatedProfile: deterministic.updatedProfile,
+              updatedAdvisorProfile: deterministic.updatedAdvisorProfile,
+              researchTrace: deterministic.researchTrace,
+            };
+          }
+        }
+      } catch {
+        // Fall through cleanly to rule-grounded wealth engine
+      }
+    }
+
+    // Tier 1C: Instant, zero-API-key deterministic wealth manager engine
+    return {
+      answer: deterministic.answer,
+      engine: "rule-grounded",
+      modelLabel: "Wealth Guide Engine",
+      quickReplies: deterministic.quickReplies,
+      discoveryCard: deterministic.discoveryCard,
+      recommendedStocks: deterministic.recommendedStocks,
+      portfolioBasket: deterministic.portfolioBasket,
+      updatedProfile: deterministic.updatedProfile,
+      updatedAdvisorProfile: deterministic.updatedAdvisorProfile,
+      researchTrace: deterministic.researchTrace,
+    };
+  });
+
+export async function askLakshmi(payload: AskLakshmiRequest): Promise<AskLakshmiResponse> {
+  try {
+    return await askLakshmiServerFn({ data: payload });
+  } catch {
+    const scopeMode: LakshmiScopeMode = payload.mode ?? (payload.stockContext ? "stock-only" : "all-stocks");
+    const effectiveStockContext = scopeMode === "stock-only" ? payload.stockContext : undefined;
+    const activeMeta: ActiveStockMeta | undefined =
+      scopeMode === "stock-only"
+        ? (payload.activeStockMeta ??
+          (effectiveStockContext
+            ? {
+                ticker: effectiveStockContext.ticker,
+                companyName: effectiveStockContext.companyName,
+                aliases: effectiveStockContext.aliases,
+              }
+            : undefined))
+        : undefined;
+    const detectedOtherTicker =
+      payload.mentionedOtherTicker !== undefined
+        ? payload.mentionedOtherTicker
+        : findMentionedKnownTicker(payload.question, scopeMode === "stock-only" ? activeMeta : undefined);
+
+    const fallback = generateDeterministicLakshmiReply(
+      payload.question,
+      effectiveStockContext,
+      payload.language,
+      {
+        mode: scopeMode,
+        activeStockMeta: activeMeta,
+        mentionedOtherTicker: detectedOtherTicker,
+        advisorProfile: payload.advisorProfile,
+        investorProfile: payload.investorProfile,
+        compareContext: scopeMode === "all-stocks" ? payload.compareContext : undefined,
+        screenedStocks: scopeMode === "all-stocks" ? payload.screenedStocks : undefined,
+        portfolioBasket: scopeMode === "all-stocks" ? payload.portfolioBasket : undefined,
+      },
+    );
+    return {
+      answer: fallback.answer,
+      engine: "rule-grounded",
+      modelLabel: fallback.scopeMismatch ? "Scope Guardrail" : "Wealth Guide Engine",
+      quickReplies: fallback.quickReplies,
+      discoveryCard: fallback.discoveryCard,
+      recommendedStocks: fallback.recommendedStocks,
+      portfolioBasket: fallback.portfolioBasket,
+      updatedProfile: fallback.updatedProfile,
+      updatedAdvisorProfile: fallback.updatedAdvisorProfile,
+      researchTrace: fallback.researchTrace,
+      scopeMismatch: fallback.scopeMismatch,
     };
   }
 }
