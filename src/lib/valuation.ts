@@ -43,6 +43,62 @@ import {
   type ValuationSummary,
 } from "./valuation/types";
 
+// TODO: Re-enable 22-industry skill.md rules after BYOK valuation testing
+const GENERAL_CORPORATE_STRATEGY: IndustryStrategy = {
+  slug: "ib-ind-oil-gas-energy",
+  label: "General Corporate Finance (DCF / DDM / PVGO)",
+  macroSector: "General Equities",
+  benchmarkIndex: "NIFTY 50",
+  primaryModel: "Two-Stage FCFF (Enterprise DCF)",
+  useEquityDiscounting: false,
+  unleveredBetaPrior: 0.9,
+  incrementalEbitMargin: 0.2,
+  maintenanceCapexDaMultiple: 1.15,
+  steadyCapexBounds: [0.15, 0.4],
+  fallbackSteadyCapexIntensity: 0.36,
+  investingToCapexFactor: 0.72,
+  growthBoundsPct: [5.5, 22],
+  growthFadeFloorMultiplier: 0.72,
+  liquidInvestmentsWeight: 0.65,
+  otherAssetsCashWeight: 0.1,
+  executionRiskSpreadPct: 0,
+  holdCoDiscountPct: 0,
+  sanityFvToCmpRange: [0.35, 2.25],
+  sanityDiscountRateRange: [9.0, 16.5],
+  methodologyNote:
+    "General corporate finance Two-Stage Unlevered FCFF DCF grounded in Brealey, Myers, Allen & Edmans (CAPM Beta, Market-Value WACC, maintenance CapEx taper, DDM, and PVGO).",
+};
+
+// TODO: Re-enable 22-industry skill.md rules after BYOK valuation testing
+const GENERAL_BANK_STRATEGY: IndustryStrategy = {
+  slug: "ib-ind-banking",
+  label: "Financial Services (Equity Cash Flow)",
+  macroSector: "Financial Services",
+  benchmarkIndex: "NIFTY BANK",
+  primaryModel: "Two-Stage Equity Cash Flow (Bank/NBFC)",
+  useEquityDiscounting: true,
+  unleveredBetaPrior: 0.98,
+  incrementalEbitMargin: 0.28,
+  maintenanceCapexDaMultiple: 1.0,
+  steadyCapexBounds: [0.18, 0.3],
+  fallbackSteadyCapexIntensity: 0.25,
+  investingToCapexFactor: 0.25,
+  growthBoundsPct: [7, 20],
+  growthFadeFloorMultiplier: 0.72,
+  liquidInvestmentsWeight: 0,
+  otherAssetsCashWeight: 0,
+  executionRiskSpreadPct: 0,
+  holdCoDiscountPct: 0,
+  sanityFvToCmpRange: [0.4, 2.2],
+  sanityDiscountRateRange: [11.0, 16.5],
+  methodologyNote:
+    "General corporate finance Equity Cash Flow model for banks/NBFCs discounted strictly at CAPM Cost of Equity (rₑ).",
+};
+
+function selectBaselineStrategy(isBank: boolean | undefined): IndustryStrategy {
+  return isBank ? GENERAL_BANK_STRATEGY : GENERAL_CORPORATE_STRATEGY;
+}
+
 export {
   ALL_INDUSTRY_SLUGS,
   DEFAULT_TERMINAL_GROWTH_PCT,
@@ -135,14 +191,16 @@ export function sanitizeValuationInputs(
   const latestOpProfitCr = getLatestStatementValue(pl, /^(operating\s*profit|financing\s*profit)/i);
   const latestNetProfitCr = getLatestStatementValue(pl, /^net\s*profit/i);
 
-  const strategy =
-    strategyOverride ??
-    resolveIndustryStrategy(stock.sector, stock.industry, undefined, {
-      ticker: stock.ticker,
-      isBank: stock.isBank,
-      latestNetProfitCr,
-      latestOpProfitCr,
-    });
+  // TODO: Re-enable 22-industry skill.md rules after BYOK valuation testing
+  // const strategy =
+  //   strategyOverride ??
+  //   resolveIndustryStrategy(stock.sector, stock.industry, undefined, {
+  //     ticker: stock.ticker,
+  //     isBank: stock.isBank,
+  //     latestNetProfitCr,
+  //     latestOpProfitCr,
+  //   });
+  const strategy = strategyOverride ?? selectBaselineStrategy(stock.isBank);
 
   // 1. Unit normalization to ₹ Crores (guard against raw INR rupee Market Cap values > 1e9)
   const rawMcap = Number.isFinite(stock.marketCapCr) && stock.marketCapCr > 0 ? stock.marketCapCr : 1;
@@ -280,12 +338,14 @@ export function computeStockBeta(params: {
   strategy?: IndustryStrategy | undefined;
 }): BetaEstimate {
   const taxRate = params.taxRate ?? INDIA_CORPORATE_TAX_RATE;
-  const strategy =
-    params.strategy ??
-    resolveIndustryStrategy(params.sector, params.industry, params.basicIndustry, {
-      ticker: params.ticker,
-      isBank: params.isBank,
-    });
+  // TODO: Re-enable 22-industry skill.md rules after BYOK valuation testing
+  // const strategy =
+  //   params.strategy ??
+  //   resolveIndustryStrategy(params.sector, params.industry, params.basicIndustry, {
+  //     ticker: params.ticker,
+  //     isBank: params.isBank,
+  //   });
+  const strategy = params.strategy ?? selectBaselineStrategy(params.isBank);
   const benchmarkIndex = strategy.benchmarkIndex;
 
   // --- Tier 1: Live OLS Regression vs. Nifty 50 (^NSEI) ---
@@ -414,14 +474,16 @@ export function computeCostOfCapital(params: {
   const delta = clamp(params.discountRateDeltaPct ?? 0, -2.5, 2.5);
 
   const clean = sanitizeValuationInputs(stock, statements, params.strategy);
-  const strategy =
-    params.strategy ??
-    resolveIndustryStrategy(stock.sector, stock.industry, undefined, {
-      ticker: stock.ticker,
-      isBank: stock.isBank,
-      latestNetProfitCr: clean.latestNetProfitCr,
-      latestOpProfitCr: clean.latestOpProfitCr,
-    });
+  // TODO: Re-enable 22-industry skill.md rules after BYOK valuation testing
+  // const strategy =
+  //   params.strategy ??
+  //   resolveIndustryStrategy(stock.sector, stock.industry, undefined, {
+  //     ticker: stock.ticker,
+  //     isBank: stock.isBank,
+  //     latestNetProfitCr: clean.latestNetProfitCr,
+  //     latestOpProfitCr: clean.latestOpProfitCr,
+  //   });
+  const strategy = params.strategy ?? selectBaselineStrategy(stock.isBank);
 
   const rf = INDIA_RISK_FREE_RATE_PCT;
   const erp = INDIA_ERP_PCT;
@@ -515,16 +577,18 @@ export function computeIntrinsicValuation(params: {
 
   const plTable = statements?.profitLoss;
   const cfTable = statements?.cashFlow;
-  const rawOpProfit = getLatestStatementValue(plTable, /^(operating\s*profit|financing\s*profit)/i);
-  const rawNetProfit = getLatestStatementValue(plTable, /^net\s*profit/i);
-
-  // Route deterministically to one of the 22 MECE Industry Specialist Strategies
-  const strategy = resolveIndustryStrategy(stock.sector, stock.industry, basicIndustry, {
-    ticker: stock.ticker,
-    isBank: stock.isBank,
-    latestNetProfitCr: rawNetProfit,
-    latestOpProfitCr: rawOpProfit,
-  });
+  // TODO: Re-enable 22-industry skill.md rules after BYOK valuation testing
+  // const rawOpProfit = getLatestStatementValue(plTable, /^(operating\s*profit|financing\s*profit)/i);
+  // const rawNetProfit = getLatestStatementValue(plTable, /^net\s*profit/i);
+  // const strategy = resolveIndustryStrategy(stock.sector, stock.industry, basicIndustry, {
+  //   ticker: stock.ticker,
+  //   isBank: stock.isBank,
+  //   latestNetProfitCr: rawNetProfit,
+  //   latestOpProfitCr: rawOpProfit,
+  // });
+  void basicIndustry;
+  void newsItems;
+  const strategy = selectBaselineStrategy(stock.isBank);
 
   const clean = sanitizeValuationInputs(stock, statements, strategy);
   const useEquityDisc = stock.isBank || strategy.useEquityDiscounting;
@@ -735,14 +799,19 @@ export function computeIntrinsicValuation(params: {
     });
   }
 
-  // Apply Forward Cash Catalyst Engine (order wins, CWIP commissioning, pricing/regulatory, deleveraging)
-  const catalystResult = applyNewsCatalysts(rawProjections, newsItems, {
-    ttmSalesCr: latestSales,
-    effectiveTaxRate,
-    discountRate: r,
-    totalDebtCr,
-    strategy,
-  });
+  // TODO: Re-enable 22-industry skill.md rules after BYOK valuation testing
+  // const catalystResult = applyNewsCatalysts(rawProjections, newsItems, {
+  //   ttmSalesCr: latestSales,
+  //   effectiveTaxRate,
+  //   discountRate: r,
+  //   totalDebtCr,
+  //   strategy,
+  // });
+  const catalystResult: CatalystAdjustmentResult = {
+    adjustedProjections: rawProjections,
+    netDebtDeltaCr: 0,
+    catalysts: [],
+  };
 
   const projections = catalystResult.adjustedProjections;
   const pvExplicitCr = projections.reduce((s, p) => s + p.pvCr, 0);
@@ -771,11 +840,12 @@ export function computeIntrinsicValuation(params: {
   }
 
   const fairValuePerShare = round2(Math.max(1, equityValueCr / dilutedSharesCr));
-  const upsidePct = round2(((fairValuePerShare - price) / price) * 100);
-  const marginOfSafetyPct = round2(((fairValuePerShare - price) / fairValuePerShare) * 100);
+  // Unified Margin of Safety / Implied Upside formula: ((fairValue - currentPrice) / currentPrice) * 100
+  const marginOfSafetyPct = round2(((fairValuePerShare - price) / price) * 100);
+  const upsidePct = marginOfSafetyPct;
 
   const stance: DcfValuation["stance"] =
-    upsidePct >= 12 ? "Undervalued" : upsidePct <= -12 ? "Richly Priced" : "Fairly Priced";
+    marginOfSafetyPct >= 12 ? "Undervalued" : marginOfSafetyPct <= -12 ? "Richly Priced" : "Fairly Priced";
 
   const baseCapexIntensityPct = round2(baseCapexIntensity * 100);
   const terminalCapexIntensityPct = round2(targetCapexIntensity * 100);
@@ -863,7 +933,7 @@ export function computeIntrinsicValuation(params: {
 
   let ddm: DdmValuation;
 
-  if (dividendYieldPct <= 0 || strategy.slug === "ib-ind-microcap-turnaround") {
+  if (dividendYieldPct <= 0) {
     ddm = {
       applicable: false,
       dividendYieldPct: 0,
@@ -875,19 +945,6 @@ export function computeIntrinsicValuation(params: {
       upsidePct: null,
       shortLabel: "N/A",
       message: "N/A — Company retains 100% of earnings for reinvestment (see DCF & PVGO)",
-    };
-  } else if (payoutRatioPct < 25) {
-    ddm = {
-      applicable: false,
-      dividendYieldPct,
-      payoutRatioPct,
-      currentDividendPerShare: round2(div0),
-      nearTermGrowthPct: 0,
-      terminalGrowthPct,
-      fairValuePerShare: null,
-      upsidePct: null,
-      shortLabel: "N/A — Reinvests for Growth",
-      message: `N/A — Reinvests for Growth (Payout ~${payoutRatioPct.toFixed(0)}%, Yield ${dividendYieldPct.toFixed(2)}%; see DCF & PVGO).`,
     };
   } else {
     const divNearGrowthPct = round2(clamp(year1GrowthPct * 0.85, 4.0, 16.0));

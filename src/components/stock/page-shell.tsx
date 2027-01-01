@@ -27,7 +27,9 @@ import { PERSONAS, type InvestorPersona } from "@/lib/analysis";
 import { PLANNED_INDIAN_LANGUAGES } from "@/lib/lakshmi-languages";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
+import { useByok } from "@/hooks/use-byok";
 import { useExperience, type ExperienceMode, type StudioThemeMode } from "@/hooks/use-experience";
+import { ByokModal } from "@/components/settings/byok-modal";
 
 export type StockSenseThemeId =
   | "lavender-blush"
@@ -186,6 +188,7 @@ export function PageShell({
   const [scrolled, setScrolled] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const { setMode, signOut } = useAuth();
+  const { isConfigured: byokConfigured, providerMeta: byokProviderMeta, setModalOpen: setByokModalOpen } = useByok();
   const { experience, isStudio, studioTheme, setExperience, setStudioTheme } = useExperience();
 
   useEffect(() => {
@@ -485,6 +488,26 @@ export function PageShell({
               </DropdownMenuContent>
             </DropdownMenu>
 
+            {/* BYOK AI Provider Status Pill */}
+            <button
+              type="button"
+              data-testid="byok-header-trigger"
+              onClick={() => setByokModalOpen(true)}
+              title="Configure AI Provider & API Key (Gemini, OpenRouter, OpenAI, Claude)"
+              className="inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-2.5 text-xs font-semibold text-foreground transition-colors duration-150 hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:min-h-8"
+            >
+              <span
+                className={cn(
+                  "size-2 shrink-0 rounded-full",
+                  byokConfigured ? "bg-positive" : "bg-warning",
+                )}
+                aria-hidden="true"
+              />
+              <span className="whitespace-nowrap">
+                {byokConfigured ? `AI Ready • ${byokProviderMeta.shortLabel}` : "Connect AI Key (BYOK)"}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() => setMode(null)}
@@ -603,6 +626,7 @@ export function PageShell({
           ) : null}
         </div>
       </footer>
+      <ByokModal />
     </div>
   );
 }

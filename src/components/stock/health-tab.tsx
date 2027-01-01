@@ -16,7 +16,7 @@ import type { MetricKey, StockBundle } from "@/lib/stock-data";
 import { MetricCard } from "./metric-card";
 import { SectionHeader } from "./badges";
 import { FinancialStatementsSection } from "./financial-statements";
-import { ValuationPanel } from "./valuation-panel";
+import { ValuationSummaryCard } from "./valuation-summary";
 
 const VERDICT_STYLE: Record<VerdictLabel, string> = {
   "Quality at Fair Value": "bg-positive-soft text-positive",
@@ -267,7 +267,7 @@ export function HealthTab({ bundle, persona = "balanced" }: { bundle: StockBundl
         />
       ) : null}
 
-      <ValuationPanel bundle={bundle} />
+      <ValuationSummaryCard bundle={bundle} persona={persona} />
 
       <section data-studio-reveal="">
         <SectionHeader

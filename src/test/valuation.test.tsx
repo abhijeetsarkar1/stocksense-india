@@ -309,22 +309,29 @@ describe("Module 1 — Brealey-Myers Intrinsic Valuation Engine (CAPM, DCF, PVGO
     expect(hinglishReply.answer).toMatch(/CAPM Beta/i);
   });
 
-  it("fixes unlevered FCFF, CapEx taper, core net debt bridge, and low-payout DDM guardrail on RELIANCE", async () => {
+  it("fixes unlevered FCFF, CapEx taper, core net debt bridge, dividend-paying DDM, and unified Margin of Safety on RELIANCE & HDFCBANK", async () => {
     const relBundle = await getStockBundle("RELIANCE");
 
-    // 1. Seed RELIANCE bundle: low payout (~10%) -> DDM N/A (Reinvests >75% for growth)
+    // 1. Seed RELIANCE bundle: dividendYield > 0 -> real 2-Stage DDM intrinsic value (only N/A when dividendYield === 0)
     const seedVal = computeIntrinsicValuation({
       stock: relBundle.stock,
       statements: relBundle.statements?.items,
       peers: relBundle.peers.items,
       yahooBeta: 1.03,
     });
-    expect(seedVal.ddm.applicable).toBe(false);
-    expect(seedVal.ddm.payoutRatioPct).toBeLessThan(25);
-    expect(seedVal.ddm.shortLabel).toBe("N/A — Reinvests for Growth");
+    expect(seedVal.ddm.applicable).toBe(true);
+    expect(seedVal.ddm.fairValuePerShare).not.toBeNull();
+    expect(seedVal.ddm.fairValuePerShare!).toBeGreaterThan(0);
     expect(seedVal.dcf.baseOcfCr).toBeGreaterThan(165000);
     expect(Math.abs(seedVal.dcf.afterTaxInterestAddBackCr)).toBeGreaterThan(0);
     expect(seedVal.dcf.terminalCapexIntensityPct).toBeLessThanOrEqual(seedVal.dcf.baseCapexIntensityPct);
+
+    // Unified Margin of Safety formula parity: ((fairValue - currentPrice) / currentPrice) * 100
+    const expectedSeedMos =
+      Math.round(((seedVal.dcf.fairValuePerShare - seedVal.currentPrice) / seedVal.currentPrice) * 10000) /
+      100;
+    expect(seedVal.dcf.marginOfSafetyPct).toBeCloseTo(expectedSeedMos, 2);
+    expect(seedVal.dcf.upsidePct).toBeCloseTo(expectedSeedMos, 2);
 
     // 2. Realistic live Consolidated Screener RELIANCE profile (~₹1.86L Cr OCF, 5.50% default terminal growth)
     const liveRelianceStock = {
@@ -407,9 +414,38 @@ describe("Module 1 — Brealey-Myers Intrinsic Valuation Engine (CAPM, DCF, PVGO
     expect(liveVal.dcf.fairValuePerShare).toBeGreaterThanOrEqual(1200);
     expect(liveVal.dcf.fairValuePerShare).toBeLessThanOrEqual(1350);
 
-    // Low-payout DDM guardrail
-    expect(liveVal.ddm.applicable).toBe(false);
-    expect(liveVal.ddm.shortLabel).toBe("N/A — Reinvests for Growth");
+    // Dividend-paying RELIANCE (0.49% yield) computes real 2-Stage DDM instead of N/A
+    expect(liveVal.ddm.applicable).toBe(true);
+    expect(liveVal.ddm.fairValuePerShare).not.toBeNull();
+    expect(liveVal.ddm.fairValuePerShare!).toBeGreaterThan(0);
+
+    // Dividend-paying bank HDFCBANK (1.54% yield) computes real 2-Stage DDM + unified Margin of Safety parity
+    const hdfcBundle = await getStockBundle("HDFCBANK");
+    const hdfcWithYield = {
+      ...hdfcBundle.stock,
+      metrics: {
+        ...hdfcBundle.stock.metrics,
+        divYield: {
+          value: 1.54,
+          sectorMedian: hdfcBundle.stock.metrics.divYield?.sectorMedian ?? 1.2,
+          fiveYearMedian: hdfcBundle.stock.metrics.divYield?.fiveYearMedian ?? 1.1,
+        },
+      },
+    };
+    const hdfcVal = computeIntrinsicValuation({
+      stock: hdfcWithYield,
+      statements: hdfcBundle.statements?.items,
+      peers: hdfcBundle.peers.items,
+    });
+    expect(hdfcVal.isBank).toBe(true);
+    expect(hdfcVal.ddm.applicable).toBe(true);
+    expect(hdfcVal.ddm.fairValuePerShare).not.toBeNull();
+    expect(hdfcVal.ddm.fairValuePerShare!).toBeGreaterThan(0);
+    const expectedHdfcMos =
+      Math.round(((hdfcVal.dcf.fairValuePerShare - hdfcVal.currentPrice) / hdfcVal.currentPrice) * 10000) /
+      100;
+    expect(hdfcVal.dcf.marginOfSafetyPct).toBeCloseTo(expectedHdfcMos, 2);
+    expect(hdfcVal.dcf.upsidePct).toBeCloseTo(expectedHdfcMos, 2);
 
     // Verify Screener Consolidated detection & Standalone -> Consolidated upgrade link extraction
     expect(

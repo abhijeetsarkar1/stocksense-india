@@ -8,6 +8,15 @@ import {
 import { computeVerdict } from "./analysis";
 import { computeIntrinsicValuation, type ValuationSummary } from "./valuation";
 import {
+  executeValuationAgentAudit,
+  testByokProviderConnection,
+  type ByokProvider,
+  type ByokTestConnectionRequest,
+  type ByokTestConnectionResponse,
+  type ValuationAgentRequest,
+  type ValuationAgentResponse,
+} from "./valuation-agent";
+import {
   buildEducationalGttPlan,
   buildLakshmiSystemPrompt,
   buildPlainGrowthDrivers,
@@ -6603,3 +6612,54 @@ export async function askLakshmi(payload: AskLakshmiRequest): Promise<AskLakshmi
     };
   }
 }
+
+/* -------------------------------------------------------------------------- */
+/*  Cloud-First Multi-Provider Valuation AI Agent (BYOK Server Functions)     */
+/* -------------------------------------------------------------------------- */
+
+function parseByokProvider(raw: unknown): ByokProvider | undefined {
+  if (raw === "gemini" || raw === "openai" || raw === "anthropic" || raw === "openrouter") {
+    return raw;
+  }
+  return undefined;
+}
+
+export const runValuationAgentFn = createServerFn({ method: "POST" })
+  .validator((input: ValuationAgentRequest): ValuationAgentRequest => {
+    const provider = parseByokProvider(input.provider);
+    const scenario =
+      input.forecastSummary.scenario === "pessimistic" ||
+      input.forecastSummary.scenario === "optimistic"
+        ? input.forecastSummary.scenario
+        : "balanced";
+    return {
+      ticker: String(input.ticker ?? "").trim().toUpperCase(),
+      provider,
+      model: typeof input.model === "string" ? input.model.trim() : undefined,
+      userApiKey: typeof input.userApiKey === "string" ? input.userApiKey.trim() : undefined,
+      userQuestion: typeof input.userQuestion === "string" ? input.userQuestion.trim() : undefined,
+      newsHeadlines: Array.isArray(input.newsHeadlines)
+        ? input.newsHeadlines
+            .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+            .slice(0, 6)
+        : undefined,
+      valuationSnapshot: input.valuationSnapshot,
+      forecastSummary: {
+        ...input.forecastSummary,
+        scenario,
+      },
+    };
+  })
+  .handler(async ({ data }): Promise<ValuationAgentResponse> => {
+    return executeValuationAgentAudit(data);
+  });
+
+export const testByokConnectionFn = createServerFn({ method: "POST" })
+  .validator((input: ByokTestConnectionRequest): ByokTestConnectionRequest => ({
+    provider: parseByokProvider(input.provider) ?? "gemini",
+    model: String(input.model ?? "").trim(),
+    apiKey: String(input.apiKey ?? "").trim(),
+  }))
+  .handler(async ({ data }): Promise<ByokTestConnectionResponse> => {
+    return testByokProviderConnection(data);
+  });

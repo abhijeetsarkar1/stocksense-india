@@ -92,7 +92,24 @@ function useStudioMotionEngine(enabled: boolean) {
           smoothWheel: true,
           wheelMultiplier: 0.95,
           touchMultiplier: 1.4,
+          prevent: (node: HTMLElement) =>
+            document.documentElement.hasAttribute("data-modal-open") ||
+            Boolean(node?.closest?.("[data-lenis-prevent]")),
         });
+
+        if (document.documentElement.hasAttribute("data-modal-open")) {
+          lenis.stop();
+        }
+
+        const onModalToggle = (event: Event) => {
+          const detail = (event as CustomEvent<{ open?: boolean }>).detail;
+          if (detail?.open) {
+            lenis.stop();
+          } else {
+            lenis.start();
+          }
+        };
+        window.addEventListener("stocksense:modal-toggle", onModalToggle);
 
         const onLenisScroll = () => {
           ScrollTrigger.update();
@@ -180,6 +197,7 @@ function useStudioMotionEngine(enabled: boolean) {
 
         cleanup = () => {
           window.clearTimeout(refreshTimer);
+          window.removeEventListener("stocksense:modal-toggle", onModalToggle);
           ctx.revert();
           ScrollTrigger.getAll().forEach((t) => t.kill());
           gsap.ticker.remove(onTick);
