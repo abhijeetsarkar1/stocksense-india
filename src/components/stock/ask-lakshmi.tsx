@@ -153,25 +153,25 @@ function ResearchTraceView({
         type="button"
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
-        className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left font-semibold text-foreground hover:bg-muted/40"
+        className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left font-semibold text-foreground transition-colors hover:bg-muted/40 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
       >
         <span className="flex items-center gap-1.5">
           {live ? (
-            <Loader2 className="size-3 animate-spin text-primary" aria-hidden />
+            <Loader2 className="size-3 animate-spin text-primary" aria-hidden="true" />
           ) : (
-            <Activity className="size-3 text-primary" aria-hidden />
+            <Activity className="size-3 text-primary" aria-hidden="true" />
           )}
           <span>{live ? langConfig.ui.traceRunningLabel : langConfig.ui.traceHeading}</span>
           {!live ? (
-            <span className="rounded-full bg-muted px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-muted-foreground">
+            <span className="rounded-full bg-muted px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-muted-foreground tabular-nums">
               {steps.length} {langConfig.ui.traceDoneLabel}
             </span>
           ) : null}
         </span>
         {expanded ? (
-          <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden />
+          <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
         ) : (
-          <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden />
+          <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
         )}
       </button>
 
@@ -180,17 +180,17 @@ function ResearchTraceView({
           {steps.map((step) => (
             <li key={step.id} className="flex items-start gap-2">
               {step.status === "running" ? (
-                <Loader2 className="mt-0.5 size-3 shrink-0 animate-spin text-primary" aria-hidden />
+                <Loader2 className="mt-0.5 size-3 shrink-0 animate-spin text-primary" aria-hidden="true" />
               ) : step.status === "fallback" ? (
-                <AlertTriangle className="mt-0.5 size-3 shrink-0 text-warning" aria-hidden />
+                <AlertTriangle className="mt-0.5 size-3 shrink-0 text-warning" aria-hidden="true" />
               ) : (
-                <CheckCircle2 className="mt-0.5 size-3 shrink-0 text-positive" aria-hidden />
+                <CheckCircle2 className="mt-0.5 size-3 shrink-0 text-positive" aria-hidden="true" />
               )}
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-foreground">{step.label}</span>
                   {step.durationMs !== undefined ? (
-                    <span className="shrink-0 font-mono text-[9.5px] text-muted-foreground">
+                    <span className="shrink-0 font-mono text-[9.5px] text-muted-foreground tabular-nums">
                       {step.durationMs}ms
                     </span>
                   ) : null}
@@ -303,7 +303,7 @@ function InteractiveDiscoveryCard({
             disabled={disabled}
             data-testid={`lakshmi-option-${opt.key}`}
             onClick={() => handleOptionClick(opt)}
-            className="flex items-start gap-2 rounded-lg border border-border/80 bg-muted/20 px-2.5 py-2 text-left transition-colors hover:border-primary/40 hover:bg-primary/5 disabled:opacity-50"
+            className="flex items-start gap-2 rounded-lg border border-border bg-panel/50 px-2.5 py-2 text-left transition-colors hover:border-primary/45 hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring disabled:opacity-50"
           >
             <span className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-primary/40 bg-primary/10 font-mono text-[10px] font-bold text-primary">
               {opt.key}
@@ -391,7 +391,7 @@ function InteractiveDiscoveryCard({
                 </span>
                 <div
                   data-testid="lakshmi-auto-safe-pct"
-                  className="rounded-md border border-positive/30 bg-positive-soft px-2 py-1 font-mono text-[11px] font-bold text-positive"
+                  className="rounded-md border border-positive/30 bg-positive-soft px-2 py-1 font-mono text-[11px] font-bold text-positive tabular-nums"
                 >
                   {autoSafe}%
                 </div>
@@ -481,7 +481,7 @@ function BasketStockCard({
   return (
     <div
       data-testid="lakshmi-basket-stock-card"
-      className={cn("rounded-xl border bg-card p-3 text-[11px] shadow-2xs", style.border)}
+      className={cn("rounded-xl border bg-card p-3 text-[11px]", style.border)}
     >
       {/* 1. Clickable Stock Header + Exact Rupee Allocation & % Weight */}
       <div className="flex items-start justify-between gap-2">
@@ -489,19 +489,19 @@ function BasketStockCard({
           type="button"
           data-testid={`lakshmi-basket-open-${item.ticker}`}
           onClick={() => onSelect(item.ticker)}
-          className="group min-w-0 text-left focus-visible:outline-hidden"
+          className="group min-w-0 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
         >
           <p className="flex items-center gap-1 font-bold text-foreground group-hover:text-primary">
             <span className="truncate">{item.name}</span>
-            <ArrowUpRight className="size-3 shrink-0 text-primary transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" aria-hidden />
+            <ArrowUpRight className="size-3 shrink-0 text-primary transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" aria-hidden="true" />
           </p>
-          <p className="mt-0.5 text-[10px] text-muted-foreground">
-            <span className="font-mono font-semibold text-foreground">{item.ticker}</span> · {item.sector} · ₹
+          <p className="mt-0.5 text-[10px] text-muted-foreground tabular-nums">
+            <span translate="no" className="font-mono font-semibold text-foreground">{item.ticker}</span> · {item.sector} · ₹
             {item.price.toLocaleString("en-IN")}
           </p>
         </button>
 
-        <div className="shrink-0 text-right font-mono">
+        <div className="shrink-0 text-right font-mono tabular-nums">
           <p className="font-bold text-foreground">₹{item.allocationInr.toLocaleString("en-IN")}</p>
           <p className="text-[10px] text-muted-foreground">
             {item.portfolioWeightPct.toFixed(1)}% basket ({item.bucketWeightPct.toFixed(0)}% bucket)
@@ -576,7 +576,7 @@ function BasketStockCard({
           <Target className="size-3" aria-hidden />
           {langConfig.ui.gttPlanHeading}
         </p>
-        <div className="mt-1.5 grid grid-cols-3 gap-1.5 font-mono text-[10px]">
+        <div className="mt-1.5 grid grid-cols-3 gap-1.5 font-mono text-[10px] tabular-nums">
           <div className="rounded-md border border-border/60 bg-card px-1.5 py-1">
             <span className="block font-sans text-[9px] text-muted-foreground">
               {langConfig.ui.entryZoneLabel}
@@ -636,7 +636,7 @@ function PortfolioBasketView({
             <Briefcase className="size-3.5 text-primary" aria-hidden />
             <span className="text-xs font-bold text-foreground">{langConfig.ui.basketTitle}</span>
           </div>
-          <span className="rounded-full bg-primary/10 px-2 py-0.5 font-mono text-[11px] font-bold text-primary">
+          <span className="rounded-full bg-primary/10 px-2 py-0.5 font-mono text-[11px] font-bold text-primary tabular-nums">
             ₹{basket.totalInvestmentInr.toLocaleString("en-IN")}
           </span>
         </div>
@@ -1159,18 +1159,18 @@ export function AskLakshmi({
 
   return (
     <>
-      {/* Floating Trigger Button */}
+      {/* Floating Bottom-Right Chatbot Trigger Button */}
       <button
         type="button"
         data-testid="ask-lakshmi-trigger"
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
         aria-expanded={open}
-        className="fixed right-4 bottom-5 z-40 inline-flex items-center gap-2 rounded-full border border-primary/30 bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground shadow-lg transition-transform hover:scale-[1.02] hover:bg-primary/95 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:right-6 sm:bottom-6"
+        className="fixed bottom-5 right-5 z-40 inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full border border-primary/30 bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground shadow-md transition-[transform,background-color] duration-150 hover:scale-[1.02] hover:bg-primary/92 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:bottom-6 sm:right-6 sm:text-sm"
       >
-        <Sparkles className="size-4" aria-hidden />
+        <Sparkles className="size-4" strokeWidth={1.75} aria-hidden="true" />
         <span>Ask Lakshmi</span>
-        <span className="hidden rounded-full bg-primary-foreground/20 px-2 py-0.5 font-mono text-[11px] sm:inline">
+        <span translate="no" className="hidden rounded-full bg-primary-foreground/20 px-2 py-0.5 font-mono text-[11px] sm:inline">
           {stockContext.ticker}
         </span>
       </button>
@@ -1178,9 +1178,9 @@ export function AskLakshmi({
       {/* Backdrop */}
       {open ? (
         <div
-          aria-hidden
+          aria-hidden="true"
           onClick={() => setOpen(false)}
-          className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[1px] transition-opacity"
+          className="animate-in fade-in fixed inset-0 z-40 bg-foreground/25 backdrop-blur-[1px] duration-200"
         />
       ) : null}
 
@@ -1191,7 +1191,7 @@ export function AskLakshmi({
           aria-modal="true"
           aria-label="Ask Lakshmi wealth guide"
           data-testid="ask-lakshmi-drawer"
-          className="fixed inset-y-0 right-0 z-50 flex w-full max-w-lg flex-col border-l bg-card text-foreground shadow-2xl"
+          className="animate-in slide-in-from-right fixed inset-y-0 right-0 z-50 flex w-full max-w-lg flex-col overscroll-contain border-l border-border bg-card text-foreground shadow-md duration-200 ease-out"
         >
           {/* Drawer Header */}
           <div className="border-b bg-card px-4 py-3.5">
@@ -1221,18 +1221,18 @@ export function AskLakshmi({
                     }}
                     title={langConfig.ui.clearLabel}
                     aria-label={langConfig.ui.clearLabel}
-                    className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                    className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
                   >
-                    <RotateCcw className="size-3.5" aria-hidden />
+                    <RotateCcw className="size-3.5" aria-hidden="true" />
                   </button>
                 ) : null}
                 <button
                   type="button"
                   onClick={() => setOpen(false)}
                   aria-label="Close Ask Lakshmi"
-                  className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
                 >
-                  <X className="size-4" aria-hidden />
+                  <X className="size-4" aria-hidden="true" />
                 </button>
               </div>
             </div>
@@ -1240,7 +1240,7 @@ export function AskLakshmi({
             {/* Prominent Two-Mode Scope Switcher (Stock Analyst vs. Wealth Manager) */}
             <div className="mt-3 space-y-2">
               <div
-                className="grid grid-cols-2 gap-1 rounded-xl border border-primary/25 bg-muted/60 p-1 text-xs"
+                className="grid grid-cols-2 gap-1 rounded-xl border border-primary/25 bg-panel p-1 text-xs"
                 role="group"
                 aria-label="Lakshmi analysis mode"
                 data-testid="lakshmi-scope-switcher"
@@ -1250,13 +1250,13 @@ export function AskLakshmi({
                   aria-pressed={scopeMode === "stock-only"}
                   onClick={() => setScopeMode("stock-only")}
                   className={cn(
-                    "inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold transition-all",
+                    "inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring",
                     scopeMode === "stock-only"
-                      ? "bg-primary text-primary-foreground shadow-xs"
+                      ? "bg-primary text-primary-foreground"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >
-                  <LineChart className="size-3.5 shrink-0" aria-hidden />
+                  <LineChart className="size-3.5 shrink-0" aria-hidden="true" />
                   <span className="truncate">{langConfig.ui.stockAnalystModeLabel}</span>
                 </button>
                 <button
@@ -1264,13 +1264,13 @@ export function AskLakshmi({
                   aria-pressed={scopeMode === "all-stocks"}
                   onClick={() => setScopeMode("all-stocks")}
                   className={cn(
-                    "inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold transition-all",
+                    "inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring",
                     scopeMode === "all-stocks"
-                      ? "bg-primary text-primary-foreground shadow-xs"
+                      ? "bg-primary text-primary-foreground"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >
-                  <Briefcase className="size-3.5 shrink-0" aria-hidden />
+                  <Briefcase className="size-3.5 shrink-0" aria-hidden="true" />
                   <span className="truncate">{langConfig.ui.wealthManagerModeLabel}</span>
                 </button>
               </div>
@@ -1283,15 +1283,12 @@ export function AskLakshmi({
                     "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold",
                     scopeMode === "stock-only"
                       ? "border-primary/30 bg-primary/10 text-primary"
-                      : "border-positive/30 bg-positive-soft text-positive",
+                      : "border-primary/30 bg-secondary text-secondary-foreground",
                   )}
                 >
                   <span
-                    className={cn(
-                      "size-1.5 rounded-full",
-                      scopeMode === "stock-only" ? "bg-primary" : "bg-positive",
-                    )}
-                    aria-hidden
+                    className="size-1.5 rounded-full bg-primary"
+                    aria-hidden="true"
                   />
                   <span className="truncate">
                     {scopeMode === "stock-only"
@@ -1379,7 +1376,7 @@ export function AskLakshmi({
                 </div>
                 <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
                   <div
-                    className="h-full rounded-full bg-primary transition-all duration-300"
+                    className="h-full rounded-full bg-primary transition-[width] duration-300"
                     style={{ width: `${localProgress}%` }}
                   />
                 </div>
@@ -1396,6 +1393,7 @@ export function AskLakshmi({
             {modeNotice ? (
               <p
                 data-testid="lakshmi-mode-notice"
+                aria-live="polite"
                 className="mt-2 rounded-md border border-warning-border bg-warning-soft px-2.5 py-1.5 text-[11px] text-warning"
               >
                 {modeNotice}
@@ -1404,8 +1402,8 @@ export function AskLakshmi({
           </div>
 
           {/* Wealth Guide & SEBI Strip */}
-          <div className="flex items-center gap-1.5 border-b bg-muted/35 px-4 py-1.5 text-[11px] text-muted-foreground">
-            <ShieldCheck className="size-3.5 shrink-0 text-positive" aria-hidden />
+          <div className="flex items-center gap-1.5 border-b border-border bg-panel/55 px-4 py-1.5 text-[11px] text-muted-foreground">
+            <ShieldCheck className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
             <span className="truncate">{langConfig.ui.sebiBadge}</span>
           </div>
 
@@ -1424,7 +1422,7 @@ export function AskLakshmi({
           ) : null}
 
           {/* Conversation Body */}
-          <div className="flex-1 space-y-3.5 overflow-y-auto px-4 py-4">
+          <div className="flex-1 space-y-3.5 overflow-y-auto overscroll-contain px-4 py-4">
             {/* Localized Mode-Aware Welcome Bubble */}
             <div
               data-testid="lakshmi-welcome"
@@ -1464,12 +1462,12 @@ export function AskLakshmi({
                     disabled={sending}
                     onClick={() => void handleSend(chip.question)}
                     className={cn(
-                      "rounded-full border px-3 py-1.5 text-left text-xs font-medium transition-colors hover:bg-accent disabled:opacity-50",
+                      "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-left text-xs font-medium transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring disabled:opacity-50",
                       chip.tone === "bad"
-                        ? "border-negative/30 bg-negative-soft/60 text-foreground"
+                        ? "border-negative/30 bg-negative-soft/50 text-foreground hover:bg-negative-soft"
                         : chip.tone === "good"
-                          ? "border-positive/30 bg-positive-soft/60 text-foreground"
-                          : "bg-card text-foreground",
+                          ? "border-primary/25 bg-secondary/70 text-foreground hover:border-primary/45 hover:bg-accent"
+                          : "border-border bg-card text-foreground hover:border-primary/35 hover:bg-accent/60",
                     )}
                   >
                     {chip.question}
@@ -1649,6 +1647,8 @@ export function AskLakshmi({
             >
               <input
                 type="text"
+                name="lakshmi-message"
+                autoComplete="off"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder={
@@ -1662,13 +1662,13 @@ export function AskLakshmi({
                     : langConfig.ui.wealthManagerPlaceholder
                 }
                 disabled={sending}
-                className="flex-1 rounded-xl border bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                className="flex-1 rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring disabled:opacity-60"
               />
               <button
                 type="submit"
                 disabled={sending || !input.trim()}
                 aria-label={langConfig.ui.sendLabel}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring disabled:opacity-50"
               >
                 <Send className="size-3.5" aria-hidden />
                 <span className="hidden sm:inline">{langConfig.ui.sendLabel}</span>

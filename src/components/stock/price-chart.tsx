@@ -7,6 +7,7 @@ import {
   HelpCircle,
   Loader2,
   Mountain,
+  RotateCcw,
   SlidersHorizontal,
   TrendingUp,
 } from "lucide-react";
@@ -208,6 +209,38 @@ function formatXAxisTick(value: string, range: ChartRangeKey): string {
   return value;
 }
 
+/** Aggregates real daily OHLCV candles into weekly (Monday-anchored) bars for instant live 5Y fallback. */
+function aggregateDailyToWeekly(candles: HistoricalCandle[]): HistoricalCandle[] {
+  if (candles.length <= 2) return candles;
+  const buckets = new Map<string, HistoricalCandle>();
+  for (const c of candles) {
+    let weekKey = c.date;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(c.date)) {
+      const dt = new Date(`${c.date}T00:00:00Z`);
+      if (!Number.isNaN(dt.getTime())) {
+        const day = dt.getUTCDay();
+        const diffToMon = (day + 6) % 7;
+        dt.setUTCDate(dt.getUTCDate() - diffToMon);
+        weekKey = dt.toISOString().slice(0, 10);
+      }
+    }
+    const existing = buckets.get(weekKey);
+    if (!existing) {
+      buckets.set(weekKey, { ...c });
+    } else {
+      existing.high = Math.max(existing.high, c.high);
+      existing.low = Math.min(existing.low, c.low);
+      existing.close = c.close;
+      existing.date = c.date;
+      if (c.timestamp !== undefined) existing.timestamp = c.timestamp;
+      if (c.volume !== undefined) {
+        existing.volume = (existing.volume ?? 0) + c.volume;
+      }
+    }
+  }
+  return Array.from(buckets.values());
+}
+
 interface OhlcShapeProps {
   x?: number;
   y?: number;
@@ -241,7 +274,7 @@ function OhlcShape({ x = 0, y = 0, width = 6, height = 0, payload, mode }: OhlcS
   const halfW = bodyWidth / 2;
 
   if (mode === "ohlc") {
-    const color = isUp ? "#10b981" : "#ef4444";
+    const color = isUp ? "var(--metric-positive)" : "var(--metric-negative)";
     const tick = Math.max(halfW, 2.5);
     return (
       <g>
@@ -257,7 +290,7 @@ function OhlcShape({ x = 0, y = 0, width = 6, height = 0, payload, mode }: OhlcS
   const bodyHeight = Math.max(bodyBottom - bodyTop, 1.5);
 
   if (mode === "hollow") {
-    const color = isUpVsPrev ? "#10b981" : "#ef4444";
+    const color = isUpVsPrev ? "var(--metric-positive)" : "var(--metric-negative)";
     const isHollow = close >= open;
     if (isHollow) {
       return (
@@ -296,7 +329,7 @@ function OhlcShape({ x = 0, y = 0, width = 6, height = 0, payload, mode }: OhlcS
     );
   }
 
-  const color = isUp ? "#10b981" : "#ef4444";
+  const color = isUp ? "var(--metric-positive)" : "var(--metric-negative)";
   return (
     <g>
       <line x1={center} y1={yHigh} x2={center} y2={yLow} stroke={color} strokeWidth={1.2} />
@@ -343,7 +376,7 @@ function ChartTooltip({
   const vsBaselinePct = baseline > 0 ? ((c.rawClose - baseline) / baseline) * 100 : 0;
 
   return (
-    <div className="min-w-[195px] rounded-xl border border-border bg-popover/95 p-3 text-xs text-popover-foreground shadow-lg backdrop-blur-sm">
+    <div className="min-w-[195px] rounded-xl border border-border bg-popover/95 p-3 text-xs text-popover-foreground shadow-sm backdrop-blur-xs">
       <div className="mb-1.5 flex items-center justify-between gap-3 border-b border-border/60 pb-1">
         <span className="font-semibold text-foreground">{c.date}</span>
         <span
@@ -402,21 +435,21 @@ function ChartTooltip({
       {showSma20 || showEma50 || showDma200 || showBB || showRsi ? (
         <div className="mt-1.5 space-y-0.5 border-t border-border/50 pt-1 font-mono text-[11px] tabular-nums">
           {showSma20 && c.sma20 !== null ? (
-            <p className="text-blue-500">SMA 20: {inr(c.sma20)}</p>
+            <p className="text-chart-1">SMA 20: {inr(c.sma20)}</p>
           ) : null}
           {showEma50 && c.ema50 !== null ? (
-            <p className="text-amber-500">EMA 50: {inr(c.ema50)}</p>
+            <p className="text-chart-2">EMA 50: {inr(c.ema50)}</p>
           ) : null}
           {showDma200 && c.dma200 !== null ? (
-            <p className="text-pink-500">200 DMA: {inr(c.dma200)}</p>
+            <p className="text-chart-3">200 DMA: {inr(c.dma200)}</p>
           ) : null}
           {showBB && c.bbUpper !== null && c.bbLower !== null ? (
-            <p className="text-violet-500">
+            <p className="text-chart-4">
               BB: {inr(c.bbLower)} – {inr(c.bbUpper)}
             </p>
           ) : null}
           {showRsi && c.rsi14 !== null ? (
-            <p className="text-purple-500">RSI 14: {c.rsi14.toFixed(1)}</p>
+            <p className="text-chart-5">RSI 14: {c.rsi14.toFixed(1)}</p>
           ) : null}
         </div>
       ) : null}
@@ -470,30 +503,61 @@ export function PriceChart({
   }, [history]);
 
   // Compute indicators on full available history BEFORE slicing so 1M/3M/YTD/1Y have continuous EMA 50 & 200 DMA
-  const { series, intervalLabel, previousClose } = useMemo(() => {
+  const { series, intervalLabel, previousClose, isSimulatedFallback } = useMemo(() => {
     const useHA = chartType === "heikin-ashi";
 
     if (needsRemote) {
-      const remoteCandles = remoteQuery.data?.candles ?? [];
-      if (remoteCandles.length) {
-        // On 5Y weekly bars, 40 weeks ≈ 200 trading days
+      const remoteData = remoteQuery.data;
+      const remoteCandles = remoteData?.candles ?? [];
+
+      // Prefer live Yahoo candles whenever available
+      if (remoteData?.isLive && remoteCandles.length >= 2) {
         const dmaPeriod = range === "5Y" ? 40 : 200;
         return {
-          series: buildEnrichedSeries(remoteCandles, useHA, remoteQuery.data?.previousClose, dmaPeriod),
-          intervalLabel: remoteQuery.data?.interval ?? rangeDef.interval,
-          previousClose: remoteQuery.data?.previousClose,
+          series: buildEnrichedSeries(remoteCandles, useHA, remoteData.previousClose, dmaPeriod),
+          intervalLabel: remoteData.interval ?? rangeDef.interval,
+          previousClose: remoteData.previousClose,
+          isSimulatedFallback: false,
         };
       }
-      const fallbackSlice = history.slice(-22);
+
+      // On 5Y, if live remote weekly call failed/rate-limited, aggregate REAL daily stock.history into genuine 1W bars
+      if (range === "5Y" && history.length >= 30) {
+        const weekly = aggregateDailyToWeekly(history);
+        return {
+          series: buildEnrichedSeries(weekly, useHA, undefined, 40),
+          intervalLabel: "1W",
+          previousClose: undefined,
+          isSimulatedFallback: false,
+        };
+      }
+
+      if (remoteCandles.length >= 2) {
+        const dmaPeriod = range === "5Y" ? 40 : 200;
+        return {
+          series: buildEnrichedSeries(remoteCandles, useHA, remoteData?.previousClose, dmaPeriod),
+          intervalLabel: remoteData?.interval ?? rangeDef.interval,
+          previousClose: remoteData?.previousClose,
+          isSimulatedFallback: remoteData?.isLive === false,
+        };
+      }
+
+      const fallbackSlice = range === "5Y" ? aggregateDailyToWeekly(history) : history.slice(-22);
       return {
-        series: buildEnrichedSeries(fallbackSlice, useHA),
+        series: buildEnrichedSeries(fallbackSlice, useHA, undefined, range === "5Y" ? 40 : 200),
         intervalLabel: rangeDef.interval,
         previousClose: undefined,
+        isSimulatedFallback: false,
       };
     }
 
     if (!history.length) {
-      return { series: [], intervalLabel: rangeDef.interval, previousClose: undefined };
+      return {
+        series: [],
+        intervalLabel: rangeDef.interval,
+        previousClose: undefined,
+        isSimulatedFallback: false,
+      };
     }
 
     const fullEnriched = buildEnrichedSeries(history, useHA, undefined, 200);
@@ -508,6 +572,7 @@ export function PriceChart({
         series: ytd.length >= 2 ? ytd : fullEnriched.slice(-22),
         intervalLabel: "1D",
         previousClose: undefined,
+        isSimulatedFallback: false,
       };
     }
 
@@ -516,8 +581,31 @@ export function PriceChart({
       series: fullEnriched.slice(-limit),
       intervalLabel: "1D",
       previousClose: undefined,
+      isSimulatedFallback: false,
     };
   }, [needsRemote, remoteQuery.data, history, range, rangeDef, chartType]);
+
+  const hasCustomView =
+    range !== "1Y" ||
+    chartType !== "candle" ||
+    !showVolume ||
+    showSma20 ||
+    showEma50 ||
+    showDma200 ||
+    showBB ||
+    showRsi;
+
+  const resetChartView = () => {
+    setRange("1Y");
+    setChartType("candle");
+    setShowVolume(true);
+    setShowSma20(false);
+    setShowEma50(false);
+    setShowDma200(false);
+    setShowBB(false);
+    setShowRsi(false);
+    setHoveredCandle(null);
+  };
 
   const {
     minPrice,
@@ -622,7 +710,7 @@ export function PriceChart({
 
   if (!series.length && !remoteQuery.isLoading) return null;
 
-  const strokeColor = isPositive ? "#10b981" : "#ef4444";
+  const strokeColor = isPositive ? "var(--metric-positive)" : "var(--metric-negative)";
   const activeCandle = hoveredCandle ?? series[series.length - 1];
   const activeChartGuide = CHART_TYPES.find((t) => t.id === chartType) ?? CHART_TYPES[0]!;
   const isOhlcChart =
@@ -644,12 +732,12 @@ export function PriceChart({
   };
 
   const studiesList: { key: StudyKey; label: string; active: boolean; toggle: () => void; dot: string }[] = [
-    { key: "vol", label: "Vol", active: showVolume, toggle: () => setShowVolume((v) => !v), dot: "bg-emerald-500" },
-    { key: "sma20", label: "SMA 20", active: showSma20, toggle: () => setShowSma20((v) => !v), dot: "bg-blue-500" },
-    { key: "ema50", label: "EMA 50", active: showEma50, toggle: () => setShowEma50((v) => !v), dot: "bg-amber-500" },
-    { key: "dma200", label: "200 DMA", active: showDma200, toggle: () => setShowDma200((v) => !v), dot: "bg-pink-500" },
-    { key: "bb", label: "BB", active: showBB, toggle: () => setShowBB((v) => !v), dot: "bg-violet-500" },
-    { key: "rsi", label: "RSI 14", active: showRsi, toggle: () => setShowRsi((v) => !v), dot: "bg-purple-500" },
+    { key: "vol", label: "Vol", active: showVolume, toggle: () => setShowVolume((v) => !v), dot: "bg-positive" },
+    { key: "sma20", label: "SMA 20", active: showSma20, toggle: () => setShowSma20((v) => !v), dot: "bg-chart-1" },
+    { key: "ema50", label: "EMA 50", active: showEma50, toggle: () => setShowEma50((v) => !v), dot: "bg-chart-2" },
+    { key: "dma200", label: "200 DMA", active: showDma200, toggle: () => setShowDma200((v) => !v), dot: "bg-chart-3" },
+    { key: "bb", label: "BB", active: showBB, toggle: () => setShowBB((v) => !v), dot: "bg-chart-4" },
+    { key: "rsi", label: "RSI 14", active: showRsi, toggle: () => setShowRsi((v) => !v), dot: "bg-chart-5" },
   ];
 
   const activeChartContextExtra =
@@ -661,20 +749,20 @@ export function PriceChart({
 
   return (
     <TooltipProvider delayDuration={150} skipDelayDuration={100}>
-      <div className="mt-8 rounded-2xl border border-border/60 bg-panel/70 p-4 sm:p-5">
+      <div data-studio-bento-inner="" className="mt-7 rounded-2xl border border-border bg-panel/60 p-4 sm:p-5">
         {/* Row 1: Title, Active Chart Guide, Return Pill, Interval + Timeframe Selector */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-semibold uppercase tracking-wider text-ink-secondary">
               Price Action ({range})
             </span>
-            <span className="rounded-md bg-surface px-1.5 py-0.5 font-mono text-[11px] font-medium text-ink-secondary">
+            <span className="rounded-md border border-border/70 bg-surface px-1.5 py-0.5 font-mono text-[11px] font-medium text-ink-secondary">
               {intervalLabel}
             </span>
             <span
               className={cn(
-                "rounded-full px-2 py-0.5 font-semibold tabular-nums",
-                isPositive ? "bg-emerald-500/15 text-positive" : "bg-red-500/15 text-negative",
+                "rounded-full px-2 py-0.5 font-mono font-semibold tabular-nums",
+                isPositive ? "bg-positive-soft text-positive" : "bg-negative-soft text-negative",
               )}
             >
               {isPositive ? "+" : ""}
@@ -688,16 +776,16 @@ export function PriceChart({
                 <button
                   type="button"
                   aria-label="How to read this chart"
-                  className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-surface/80 px-2 py-0.5 text-[11px] font-medium text-ink-secondary transition-colors hover:border-action/50 hover:text-ink"
+                  className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-ink-secondary transition-colors hover:border-action/50 hover:text-ink focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
                 >
-                  <HelpCircle className="size-3" aria-hidden />
+                  <HelpCircle className="size-3" aria-hidden="true" />
                   <span>Guide</span>
                 </button>
               </TooltipTrigger>
               <TooltipContent
                 side="bottom"
                 align="start"
-                className="w-80 rounded-xl border border-border bg-popover p-3.5 text-left text-xs leading-relaxed text-popover-foreground shadow-xl"
+                className="w-80 rounded-xl border border-border bg-popover p-3.5 text-left text-xs leading-relaxed text-popover-foreground shadow-sm"
               >
                 <BeginnerTooltipCard
                   title={activeChartGuide.title}
@@ -708,14 +796,42 @@ export function PriceChart({
               </TooltipContent>
             </Tooltip>
 
+            {isSimulatedFallback ? (
+              <button
+                type="button"
+                onClick={() => void remoteQuery.refetch()}
+                title="Live intraday/5Y feed was temporarily unavailable. Click to retry fetching live NSE/BSE candles."
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-warning-border bg-warning-soft px-2 py-0.5 text-[11px] font-medium text-warning transition-colors duration-150 hover:bg-warning-soft/80 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
+              >
+                <RotateCcw className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                <span>Simulated feed · Retry</span>
+              </button>
+            ) : null}
+
+            {hasCustomView ? (
+              <button
+                type="button"
+                onClick={resetChartView}
+                aria-label="Reset chart timeframe and studies to defaults"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-ink-secondary transition-colors duration-150 hover:text-ink focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
+              >
+                <RotateCcw className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                <span>Reset</span>
+              </button>
+            ) : null}
+
             {remoteQuery.isFetching ? (
               <Loader2 className="size-3.5 animate-spin text-ink-secondary" aria-label="Loading chart data" />
             ) : null}
           </div>
 
-          {/* Zerodha-style Timeframe Selector */}
+          <p className="sr-only" aria-live="polite">
+            {ticker} {range} chart summary: {isPositive ? "up" : "down"} {Math.abs(pctChange).toFixed(2)} percent, period high {inr(periodHigh)}, period low {inr(periodLow)}.
+          </p>
+
+          {/* Timeframe Selector */}
           <div
-            className="inline-flex flex-wrap rounded-lg bg-surface p-0.5 text-xs"
+            className="inline-flex flex-wrap rounded-lg border border-border/70 bg-surface p-0.5 text-xs"
             role="group"
             aria-label="Chart timeframe"
           >
@@ -723,12 +839,13 @@ export function PriceChart({
               <button
                 key={r.key}
                 type="button"
+                aria-pressed={range === r.key}
                 onClick={() => {
                   setRange(r.key);
                   setHoveredCandle(null);
                 }}
                 className={cn(
-                  "rounded-md px-2.5 py-1 font-semibold tabular-nums transition-colors",
+                  "rounded-md px-2.5 py-1 font-semibold tabular-nums transition-colors focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring",
                   range === r.key
                     ? "bg-action text-action-foreground"
                     : "text-ink-secondary hover:text-ink",
@@ -741,10 +858,10 @@ export function PriceChart({
         </div>
 
         {/* Row 2: Chart Types + Technical Studies (each with Beginner Hover Pop-up) */}
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-y border-border/50 py-2.5">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-y border-border/70 py-2.5">
           {/* Chart Type Selector */}
           <div
-            className="inline-flex flex-wrap items-center gap-0.5 rounded-lg bg-surface p-0.5 text-xs"
+            className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border/70 bg-surface p-0.5 text-xs"
             role="group"
             aria-label="Chart type"
           >
@@ -753,25 +870,26 @@ export function PriceChart({
                 <TooltipTrigger asChild>
                   <button
                     type="button"
+                    aria-pressed={chartType === t.id}
                     onClick={() => setChartType(t.id)}
                     className={cn(
-                      "inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors",
+                      "inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring",
                       chartType === t.id
                         ? "bg-action text-action-foreground"
                         : "text-ink-secondary hover:text-ink",
                     )}
                   >
-                    {t.id === "candle" ? <CandlestickChart className="size-3.5" aria-hidden /> : null}
-                    {t.id === "mountain" ? <Mountain className="size-3.5" aria-hidden /> : null}
-                    {t.id === "line" ? <TrendingUp className="size-3.5" aria-hidden /> : null}
-                    {t.id === "ohlc" ? <BarChart2 className="size-3.5" aria-hidden /> : null}
-                    {t.id === "baseline" ? <Activity className="size-3.5" aria-hidden /> : null}
+                    {t.id === "candle" ? <CandlestickChart className="size-3.5" aria-hidden="true" /> : null}
+                    {t.id === "mountain" ? <Mountain className="size-3.5" aria-hidden="true" /> : null}
+                    {t.id === "line" ? <TrendingUp className="size-3.5" aria-hidden="true" /> : null}
+                    {t.id === "ohlc" ? <BarChart2 className="size-3.5" aria-hidden="true" /> : null}
+                    {t.id === "baseline" ? <Activity className="size-3.5" aria-hidden="true" /> : null}
                     <span>{t.short}</span>
                   </button>
                 </TooltipTrigger>
                 <TooltipContent
                   side="top"
-                  className="w-72 rounded-xl border border-border bg-popover p-3 text-left text-xs leading-relaxed text-popover-foreground shadow-xl"
+                  className="w-72 rounded-xl border border-border bg-popover p-3 text-left text-xs leading-relaxed text-popover-foreground shadow-sm"
                 >
                   <BeginnerTooltipCard
                     title={t.title}
@@ -795,7 +913,7 @@ export function PriceChart({
             aria-label="Technical studies"
           >
             <span className="mr-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-ink-secondary">
-              <SlidersHorizontal className="size-3" aria-hidden />
+              <SlidersHorizontal className="size-3" aria-hidden="true" />
               Studies
             </span>
             {studiesList.map((s) => {
@@ -808,22 +926,22 @@ export function PriceChart({
                       aria-pressed={s.active}
                       onClick={s.toggle}
                       className={cn(
-                        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors",
+                        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring",
                         s.active
-                          ? "border-action/50 bg-action/10 text-ink"
-                          : "border-border/60 bg-surface/60 text-ink-secondary hover:text-ink",
+                          ? "border-action/50 bg-action/12 text-ink"
+                          : "border-border bg-surface text-ink-secondary hover:text-ink",
                       )}
                     >
                       <span
                         className={cn("size-1.5 rounded-full", s.active ? s.dot : "bg-ink-secondary/40")}
-                        aria-hidden
+                        aria-hidden="true"
                       />
                       {s.label}
                     </button>
                   </TooltipTrigger>
                   <TooltipContent
                     side="top"
-                    className="w-72 rounded-xl border border-border bg-popover p-3 text-left text-xs leading-relaxed text-popover-foreground shadow-xl"
+                    className="w-72 rounded-xl border border-border bg-popover p-3 text-left text-xs leading-relaxed text-popover-foreground shadow-sm"
                   >
                     <BeginnerTooltipCard
                       title={guide.title}
@@ -848,7 +966,7 @@ export function PriceChart({
 
         {/* Beginner Contextual Callout for Baseline or 200 DMA */}
         {chartType === "baseline" ? (
-          <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-surface/80 px-3 py-1.5 text-xs text-ink-secondary">
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-border/70 bg-surface px-3 py-1.5 text-xs text-ink-secondary tabular-nums">
             <span className="font-semibold text-ink">
               Baseline ({baselineLabel}: {inr(baseline)}):
             </span>
@@ -865,9 +983,9 @@ export function PriceChart({
         ) : null}
 
         {showDma200 && currentDma200 ? (
-          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-pink-500/8 px-3 py-1.5 text-xs text-ink-secondary">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-pink-500">
-              <span className="size-2 rounded-full bg-pink-500" aria-hidden />
+          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-chart-3/25 bg-chart-3/10 px-3 py-1.5 text-xs text-ink-secondary tabular-nums">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-chart-3">
+              <span className="size-2 rounded-full bg-chart-3" aria-hidden="true" />
               200 DMA: {inr(currentDma200)}
             </span>
             {dma200DiffPct !== null ? (
@@ -909,16 +1027,16 @@ export function PriceChart({
                 </span>
               ) : null}
               {showSma20 && activeCandle.sma20 !== null ? (
-                <span className="text-blue-500">SMA20 {inr(activeCandle.sma20)}</span>
+                <span className="text-chart-1">SMA20 {inr(activeCandle.sma20)}</span>
               ) : null}
               {showEma50 && activeCandle.ema50 !== null ? (
-                <span className="text-amber-500">EMA50 {inr(activeCandle.ema50)}</span>
+                <span className="text-chart-2">EMA50 {inr(activeCandle.ema50)}</span>
               ) : null}
               {showDma200 && currentDma200 !== null ? (
-                <span className="text-pink-500">200DMA {inr(currentDma200)}</span>
+                <span className="text-chart-3">200DMA {inr(currentDma200)}</span>
               ) : null}
               {showRsi && activeCandle.rsi14 !== null ? (
-                <span className="text-purple-500">RSI {activeCandle.rsi14.toFixed(1)}</span>
+                <span className="text-chart-5">RSI {activeCandle.rsi14.toFixed(1)}</span>
               ) : null}
             </div>
 
@@ -934,7 +1052,13 @@ export function PriceChart({
         ) : null}
 
         {/* Main Price Chart */}
-        <div className="mt-3 h-72 w-full sm:h-80">
+        <div className="relative mt-3 h-72 w-full sm:h-80" aria-busy={remoteQuery.isFetching}>
+          {remoteQuery.isFetching ? (
+            <div className="pointer-events-none absolute right-3 top-2 z-10 inline-flex items-center gap-1.5 rounded-full border border-border bg-card/90 px-2.5 py-1 text-[11px] font-medium text-muted-foreground backdrop-blur-xs">
+              <Loader2 className="size-3 animate-spin text-primary" aria-hidden="true" />
+              <span>Loading {range} candles…</span>
+            </div>
+          ) : null}
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart
               data={series}
@@ -953,17 +1077,17 @@ export function PriceChart({
                 </linearGradient>
 
                 <linearGradient id={baseFillId} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#10b981" stopOpacity={0.3} />
-                  <stop offset={`${(baselineOffset * 100).toFixed(2)}%`} stopColor="#10b981" stopOpacity={0.04} />
-                  <stop offset={`${(baselineOffset * 100).toFixed(2)}%`} stopColor="#ef4444" stopOpacity={0.04} />
-                  <stop offset="100%" stopColor="#ef4444" stopOpacity={0.3} />
+                  <stop offset="0%" stopColor="var(--metric-positive)" stopOpacity={0.28} />
+                  <stop offset={`${(baselineOffset * 100).toFixed(2)}%`} stopColor="var(--metric-positive)" stopOpacity={0.04} />
+                  <stop offset={`${(baselineOffset * 100).toFixed(2)}%`} stopColor="var(--metric-negative)" stopOpacity={0.04} />
+                  <stop offset="100%" stopColor="var(--metric-negative)" stopOpacity={0.28} />
                 </linearGradient>
 
                 <linearGradient id={baseStrokeId} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#10b981" stopOpacity={1} />
-                  <stop offset={`${(baselineOffset * 100).toFixed(2)}%`} stopColor="#10b981" stopOpacity={1} />
-                  <stop offset={`${(baselineOffset * 100).toFixed(2)}%`} stopColor="#ef4444" stopOpacity={1} />
-                  <stop offset="100%" stopColor="#ef4444" stopOpacity={1} />
+                  <stop offset="0%" stopColor="var(--metric-positive)" stopOpacity={1} />
+                  <stop offset={`${(baselineOffset * 100).toFixed(2)}%`} stopColor="var(--metric-positive)" stopOpacity={1} />
+                  <stop offset={`${(baselineOffset * 100).toFixed(2)}%`} stopColor="var(--metric-negative)" stopOpacity={1} />
+                  <stop offset="100%" stopColor="var(--metric-negative)" stopOpacity={1} />
                 </linearGradient>
               </defs>
 
@@ -1069,15 +1193,15 @@ export function PriceChart({
                 />
               ) : null}
 
-              {/* Technical Study Overlays */}
+              {/* Technical Study Overlays (distinct stroke patterns + semantic tokens) */}
               {showBB ? (
                 <>
                   <Line
                     type="monotone"
                     dataKey="bbUpper"
-                    stroke="#8b5cf6"
+                    stroke="var(--chart-4)"
                     strokeWidth={1.2}
-                    strokeDasharray="3 3"
+                    strokeDasharray="2 3"
                     dot={false}
                     connectNulls
                     isAnimationActive={false}
@@ -1085,9 +1209,10 @@ export function PriceChart({
                   <Line
                     type="monotone"
                     dataKey="bbMiddle"
-                    stroke="#8b5cf6"
+                    stroke="var(--chart-4)"
                     strokeOpacity={0.5}
                     strokeWidth={1}
+                    strokeDasharray="2 3"
                     dot={false}
                     connectNulls
                     isAnimationActive={false}
@@ -1095,9 +1220,9 @@ export function PriceChart({
                   <Line
                     type="monotone"
                     dataKey="bbLower"
-                    stroke="#8b5cf6"
+                    stroke="var(--chart-4)"
                     strokeWidth={1.2}
-                    strokeDasharray="3 3"
+                    strokeDasharray="2 3"
                     dot={false}
                     connectNulls
                     isAnimationActive={false}
@@ -1109,7 +1234,7 @@ export function PriceChart({
                 <Line
                   type="monotone"
                   dataKey="sma20"
-                  stroke="#3b82f6"
+                  stroke="var(--chart-1)"
                   strokeWidth={1.6}
                   dot={false}
                   connectNulls
@@ -1121,8 +1246,9 @@ export function PriceChart({
                 <Line
                   type="monotone"
                   dataKey="ema50"
-                  stroke="#f59e0b"
+                  stroke="var(--chart-2)"
                   strokeWidth={1.6}
+                  strokeDasharray="6 3"
                   dot={false}
                   connectNulls
                   isAnimationActive={false}
@@ -1133,8 +1259,8 @@ export function PriceChart({
                 <Line
                   type="monotone"
                   dataKey="dma200"
-                  stroke="#ec4899"
-                  strokeWidth={2}
+                  stroke="var(--chart-3)"
+                  strokeWidth={2.2}
                   dot={false}
                   connectNulls
                   isAnimationActive={false}
@@ -1186,9 +1312,10 @@ export function PriceChart({
                         key={`vol-${idx}`}
                         fill={
                           entry.rawClose >= entry.rawOpen
-                            ? "rgba(16, 185, 129, 0.55)"
-                            : "rgba(239, 68, 68, 0.55)"
+                            ? "var(--metric-positive)"
+                            : "var(--metric-negative)"
                         }
+                        fillOpacity={0.38}
                       />
                     ))}
                   </Bar>
@@ -1211,7 +1338,7 @@ export function PriceChart({
                       ? "text-negative"
                       : activeCandle.rsi14 <= 30
                         ? "text-positive"
-                        : "text-purple-500",
+                        : "text-chart-5",
                   )}
                 >
                   {activeCandle.rsi14.toFixed(1)}
@@ -1251,13 +1378,13 @@ export function PriceChart({
                     className="text-ink-secondary"
                   />
                   <RechartsTooltip content={() => null} />
-                  <ReferenceLine y={70} stroke="#ef4444" strokeDasharray="3 3" strokeOpacity={0.5} />
+                  <ReferenceLine y={70} stroke="var(--metric-negative)" strokeDasharray="3 3" strokeOpacity={0.5} />
                   <ReferenceLine y={50} stroke="currentColor" strokeDasharray="2 4" strokeOpacity={0.25} />
-                  <ReferenceLine y={30} stroke="#10b981" strokeDasharray="3 3" strokeOpacity={0.5} />
+                  <ReferenceLine y={30} stroke="var(--metric-positive)" strokeDasharray="3 3" strokeOpacity={0.5} />
                   <Line
                     type="monotone"
                     dataKey="rsi14"
-                    stroke="#8b5cf6"
+                    stroke="var(--chart-5)"
                     strokeWidth={1.6}
                     dot={false}
                     connectNulls

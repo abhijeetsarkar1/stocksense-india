@@ -106,6 +106,47 @@ function isEstimatePeriod(period: string): boolean {
   return /\d{4}E$/i.test(period.trim());
 }
 
+/** Inline 48x16 trend mini-sparkbar for highlighted statement rows (Sales, Operating Profit, Net Profit). */
+function MiniSparkbar({ values }: { values: (number | null)[] }) {
+  const nums = values.filter((v): v is number => typeof v === "number" && Number.isFinite(v)).slice(-8);
+  if (nums.length < 3) return null;
+  const maxAbs = Math.max(...nums.map((n) => Math.abs(n)), 1);
+  const w = 44;
+  const h = 14;
+  const gap = 1.5;
+  const barW = Math.max(2, (w - gap * (nums.length - 1)) / nums.length);
+
+  return (
+    <svg
+      viewBox={`0 0 ${w} ${h}`}
+      width={w}
+      height={h}
+      className="ml-2 inline-block shrink-0 align-middle opacity-85"
+      aria-hidden="true"
+    >
+      {nums.map((v, idx) => {
+        const ratio = Math.max(0.15, Math.abs(v) / maxAbs);
+        const barH = Math.max(2, ratio * (h - 2));
+        const x = idx * (barW + gap);
+        const y = h - barH;
+        const fill = v < 0 ? "var(--metric-negative)" : idx === nums.length - 1 ? "var(--accent-primary)" : "var(--text-secondary)";
+        return (
+          <rect
+            key={idx}
+            x={x}
+            y={y}
+            width={barW}
+            height={barH}
+            rx={1}
+            fill={fill}
+            fillOpacity={idx === nums.length - 1 ? 0.95 : 0.45}
+          />
+        );
+      })}
+    </svg>
+  );
+}
+
 const SCENARIO_OPTIONS: {
   id: InvestorPersona;
   label: string;
@@ -149,27 +190,27 @@ function ForecastAssumptionsBanner({
   return (
     <div
       data-testid="pl-forecast-banner"
-      className="mb-4 rounded-xl border border-primary/25 bg-primary/[0.04] p-3.5 text-xs"
+      className="mb-4 rounded-xl border border-primary/25 bg-panel/65 p-4 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2.5 py-0.5 font-semibold text-primary">
-            <LineChart className="size-3" aria-hidden />
+          <span className="inline-flex items-center gap-1 rounded-full bg-primary/12 px-2.5 py-0.5 font-semibold text-primary">
+            <LineChart className="size-3" aria-hidden="true" />
             {horizon}-Year P&amp;L Forecast ({assumptions.scenarioLabel})
           </span>
           <Tooltip>
             <TooltipTrigger asChild>
               <button
                 type="button"
-                className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
               >
-                <HelpCircle className="size-3" aria-hidden />
+                <HelpCircle className="size-3" aria-hidden="true" />
                 Model logic
               </button>
             </TooltipTrigger>
             <TooltipContent
               side="top"
-              className="w-80 rounded-xl border border-border bg-popover p-3 text-left text-xs leading-relaxed text-popover-foreground shadow-xl"
+              className="w-80 rounded-xl border border-border bg-popover p-3 text-left text-xs leading-relaxed text-popover-foreground shadow-sm"
             >
               <p className="font-semibold text-foreground">Percent-of-Sales &amp; Competitive Mean Reversion</p>
               <p className="mt-1 text-muted-foreground">{assumptions.methodologyNote}</p>
@@ -180,7 +221,7 @@ function ForecastAssumptionsBanner({
         {/* Inline Scenario Switcher + Live Assumed Revenue CAGR & Target OPM + 3Y/5Y Horizon */}
         <div className="flex flex-wrap items-center gap-2">
           <div
-            className="inline-flex rounded-lg border bg-card p-0.5"
+            className="inline-flex rounded-lg border border-border bg-card p-0.5"
             role="group"
             aria-label="Forecast scenario"
           >
@@ -195,7 +236,7 @@ function ForecastAssumptionsBanner({
                       onClick={() => onScenarioChange(opt.id)}
                       aria-pressed={active}
                       className={cn(
-                        "rounded-md border border-transparent px-2.5 py-1 text-[11px] font-semibold transition-colors",
+                        "rounded-md border border-transparent px-2.5 py-1 text-[11px] font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring",
                         active ? opt.activeClass : "text-muted-foreground hover:text-foreground",
                       )}
                     >
@@ -204,7 +245,7 @@ function ForecastAssumptionsBanner({
                   </TooltipTrigger>
                   <TooltipContent
                     side="top"
-                    className="w-64 rounded-lg border border-border bg-popover p-2.5 text-left text-[11px] leading-relaxed text-popover-foreground shadow-lg"
+                    className="w-64 rounded-lg border border-border bg-popover p-2.5 text-left text-[11px] leading-relaxed text-popover-foreground shadow-sm"
                   >
                     <p className="font-semibold text-foreground">{spreadInfo.label}</p>
                     <p className="mt-0.5 text-muted-foreground">{spreadInfo.rationale}</p>
@@ -217,7 +258,7 @@ function ForecastAssumptionsBanner({
           {/* Active Scenario's Assumed Revenue CAGR % and Target Operating Margin % right next to toggle */}
           <div
             data-testid="scenario-active-drivers"
-            className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-card px-2.5 py-1 font-mono text-[11px]"
+            className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-1 font-mono text-[11px] tabular-nums"
           >
             <span className="text-muted-foreground">
               Rev CAGR:{" "}
@@ -226,7 +267,7 @@ function ForecastAssumptionsBanner({
                 {assumptions.projectedSalesCagrPct.toFixed(2)}%
               </strong>
             </span>
-            <span className="text-border" aria-hidden>
+            <span className="text-border" aria-hidden="true">
               |
             </span>
             <span className="text-muted-foreground">
@@ -236,7 +277,7 @@ function ForecastAssumptionsBanner({
           </div>
 
           <div
-            className="inline-flex rounded-lg border bg-card p-0.5"
+            className="inline-flex rounded-lg border border-border bg-card p-0.5"
             role="group"
             aria-label="Forecast horizon"
           >
@@ -247,7 +288,7 @@ function ForecastAssumptionsBanner({
                 onClick={() => onHorizonChange(yrs)}
                 aria-pressed={horizon === yrs}
                 className={cn(
-                  "rounded-md px-2 py-1 font-mono text-[11px] font-semibold transition-colors",
+                  "rounded-md px-2 py-1 font-mono text-[11px] font-semibold tabular-nums transition-colors focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring",
                   horizon === yrs
                     ? "bg-primary/15 text-primary"
                     : "text-muted-foreground hover:text-foreground",
@@ -262,7 +303,7 @@ function ForecastAssumptionsBanner({
 
       {/* Key Driver Metrics Strip */}
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <div className="rounded-lg border border-border/60 bg-card/80 px-2.5 py-1.5">
+        <div className="rounded-lg border border-border bg-card px-2.5 py-2 tabular-nums">
           <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
             Sales Growth Fade
           </span>
@@ -274,7 +315,7 @@ function ForecastAssumptionsBanner({
           </span>
         </div>
 
-        <div className="rounded-lg border border-border/60 bg-card/80 px-2.5 py-1.5">
+        <div className="rounded-lg border border-border bg-card px-2.5 py-2 tabular-nums">
           <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
             {assumptions.isBankModel ? "Financing Margin %" : "OPM % Trajectory"}
           </span>
@@ -286,7 +327,7 @@ function ForecastAssumptionsBanner({
           </span>
         </div>
 
-        <div className="rounded-lg border border-border/60 bg-card/80 px-2.5 py-1.5">
+        <div className="rounded-lg border border-border bg-card px-2.5 py-2 tabular-nums">
           <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
             Projected {horizon}Y Sales CAGR
           </span>
@@ -299,7 +340,7 @@ function ForecastAssumptionsBanner({
           </span>
         </div>
 
-        <div className="rounded-lg border border-border/60 bg-card/80 px-2.5 py-1.5">
+        <div className="rounded-lg border border-border bg-card px-2.5 py-2 tabular-nums">
           <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
             Effective Tax Rate
           </span>
@@ -329,7 +370,7 @@ function ForecastAssumptionsCard({ assumptions }: { assumptions: ForecastAssumpt
         type="button"
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
-        className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-muted/35"
+        className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-muted/35 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
       >
         <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
           <BookOpen className="size-3.5 text-primary" aria-hidden />
@@ -453,7 +494,7 @@ function ExpectationBanner({ exp }: { exp: UpcomingQuarterExpectation }) {
   return (
     <div
       data-testid="upcoming-quarter-expectation"
-      className="mb-4 rounded-xl border border-primary/25 bg-primary/5 p-3.5 text-xs"
+      className="mb-4 rounded-xl border border-primary/25 bg-panel/65 p-3.5 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -564,7 +605,7 @@ function StatementCard({
   const forecastStartIdx = isForecastActive ? (forecastControls?.forecastStartIndex ?? -1) : -1;
 
   return (
-    <div className="rounded-2xl border bg-card p-4 sm:p-5">
+    <div data-studio-bento="" className="surface-elevated rounded-2xl border border-border bg-card p-4 sm:p-6">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-base font-bold tracking-tight text-foreground">{title}</h3>
@@ -578,13 +619,13 @@ function StatementCard({
               onClick={forecastControls.onToggle}
               aria-pressed={forecastControls.enabled}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors",
+                "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring",
                 forecastControls.enabled
-                  ? "border-primary bg-primary text-primary-foreground shadow-xs"
-                  : "border-primary/40 bg-primary/5 text-primary hover:bg-primary/15",
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-primary/40 bg-primary/8 text-primary hover:bg-primary/15",
               )}
             >
-              <LineChart className="size-3.5" aria-hidden />
+              <LineChart className="size-3.5" aria-hidden="true" />
               {forecastControls.enabled ? "Forecast: ON" : "Forecast P&L"}
             </button>
           ) : null}
@@ -595,11 +636,11 @@ function StatementCard({
               rel="noopener noreferrer"
               data-testid="company-financials-link"
               title={`Open official financial statements page on ${getLinkHostLabel(investorRelationsUrl)}`}
-              className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/5 px-2.5 py-1 text-[11px] font-semibold text-primary transition-colors hover:bg-primary/15"
+              className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/8 px-2.5 py-1 text-[11px] font-semibold text-primary transition-colors hover:bg-primary/15 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
             >
-              <Building2 className="size-3" aria-hidden />
+              <Building2 className="size-3" aria-hidden="true" />
               Company Financials
-              <ExternalLink className="size-3" aria-hidden />
+              <ExternalLink className="size-3" aria-hidden="true" />
             </a>
           ) : null}
           {bseFilingsUrl ? (
@@ -608,10 +649,10 @@ function StatementCard({
               target="_blank"
               rel="noopener noreferrer"
               title="Open official corporate filings on bseindia.com"
-              className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-panel/70 px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring"
             >
               BSE Filings
-              <ExternalLink className="size-3" aria-hidden />
+              <ExternalLink className="size-3" aria-hidden="true" />
             </a>
           ) : null}
           <span className="text-[11px] font-medium text-muted-foreground">
@@ -636,9 +677,9 @@ function StatementCard({
 
       <div className="overflow-x-auto rounded-xl border border-border/70">
         <Table>
-          <TableHeader>
-            <TableRow className="border-b border-border/70 hover:bg-transparent">
-              <TableHead className="sticky left-0 z-10 min-w-[185px] border-r border-border/50 bg-card text-xs font-semibold text-muted-foreground">
+          <TableHeader className="bg-primary text-primary-foreground">
+            <TableRow className="border-b border-primary-foreground/15 bg-primary hover:bg-primary">
+              <TableHead className="sticky left-0 z-10 min-w-[185px] border-r border-primary-foreground/15 bg-primary px-3.5 py-3 text-sm font-semibold text-primary-foreground">
                 Particulars
               </TableHead>
               {table.periods.map((period, idx) => {
@@ -650,10 +691,10 @@ function StatementCard({
                   <TableHead
                     key={period}
                     className={cn(
-                      "whitespace-nowrap px-3 py-2.5 text-right font-mono text-xs font-semibold text-muted-foreground",
-                      shaded && "bg-muted/45 text-foreground",
-                      isEst && "bg-primary/10 text-primary",
-                      isFirstEst && "border-l-2 border-dashed border-primary/40",
+                      "whitespace-nowrap px-3.5 py-3 text-right text-sm font-semibold text-primary-foreground tabular-nums",
+                      shaded && "bg-primary-foreground/15 text-primary-foreground",
+                      isEst && "bg-primary-foreground/20 text-primary-foreground",
+                      isFirstEst && "border-l-2 border-dashed border-primary-foreground/60",
                     )}
                   >
                     <span className="block leading-tight">{top}</span>
@@ -683,13 +724,18 @@ function StatementCard({
                       "sticky left-0 z-10 whitespace-nowrap border-r border-border/50 bg-card py-2.5 text-xs sm:text-[13px]",
                       striped && !row.isHighlight && "bg-card",
                       row.isHighlight
-                        ? "font-bold text-foreground"
+                        ? "font-semibold text-foreground"
                         : row.isDerived
                           ? "italic text-muted-foreground"
                           : "font-medium text-foreground/85",
                     )}
                   >
-                    {row.label}
+                    <span className="inline-flex items-center">
+                      <span>{row.label}</span>
+                      {row.isHighlight && !row.isPercent && !row.isPerShare ? (
+                        <MiniSparkbar values={row.values} />
+                      ) : null}
+                    </span>
                   </TableCell>
 
                   {table.periods.map((period, idx) => {
@@ -703,11 +749,11 @@ function StatementCard({
                       <TableCell
                         key={idx}
                         className={cn(
-                          "whitespace-nowrap px-3 py-2.5 text-right font-mono text-xs tabular-nums sm:text-[13px]",
-                          shaded && "bg-muted/35",
-                          isEst && "bg-primary/[0.04]",
-                          isFirstEst && "border-l-2 border-dashed border-primary/35",
-                          row.isHighlight && "font-bold text-foreground",
+                          "whitespace-nowrap px-3 py-2.5 text-right font-sans text-xs tabular-nums sm:text-[13px]",
+                          shaded && "bg-panel/60",
+                          isEst && "bg-primary/[0.05]",
+                          isFirstEst && "border-l-2 border-dashed border-primary/55",
+                          row.isHighlight && "font-semibold text-foreground",
                           row.isDerived && !growth && "text-muted-foreground",
                           growth && isPos && "font-medium text-positive",
                           growth && isNeg && "font-medium text-negative",
@@ -754,7 +800,7 @@ function StatementCard({
                           rel="noopener noreferrer"
                           title={`Open ${period} official PDF (${host})`}
                           aria-label={`Open ${period} official PDF on ${host}`}
-                          className="inline-flex items-center justify-center rounded-md p-1 text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary"
+                          className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg p-1.5 text-muted-foreground transition-colors duration-150 hover:bg-primary/15 hover:text-primary focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:min-h-7 sm:min-w-7 sm:p-1"
                         >
                           <FileText className="size-4" aria-hidden />
                         </a>
@@ -839,7 +885,7 @@ export function FinancialStatementsSection({
 
   return (
     <TooltipProvider delayDuration={150}>
-      <section data-testid="financial-statements">
+      <section data-testid="financial-statements" data-studio-reveal="">
         <SectionHeader
           title="Financial statements"
           description="Quarterly earnings momentum, annual Profit & Loss, Balance Sheet, and Cash Flows."
@@ -867,9 +913,9 @@ export function FinancialStatementsSection({
                         setActive(item.key);
                       }}
                       className={cn(
-                        "rounded-md px-3 py-1.5 font-semibold transition-colors",
+                        "rounded-md px-3 py-1.5 font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring",
                         isSelected
-                          ? "bg-card text-foreground shadow-xs"
+                          ? "bg-card text-foreground"
                           : "text-muted-foreground hover:text-foreground",
                       )}
                     >
@@ -878,7 +924,7 @@ export function FinancialStatementsSection({
                   </TooltipTrigger>
                   <TooltipContent
                     side="top"
-                    className="w-72 rounded-xl border border-border bg-popover p-3 text-left text-xs leading-relaxed text-popover-foreground shadow-xl"
+                    className="w-72 rounded-xl border border-border bg-popover p-3 text-left text-xs leading-relaxed text-popover-foreground shadow-sm"
                   >
                     <p className="font-semibold text-foreground">{item.label}</p>
                     <p className="mt-1 text-muted-foreground">{item.subtitle}</p>
@@ -896,10 +942,10 @@ export function FinancialStatementsSection({
             type="button"
             onClick={() => setShowAll((v) => !v)}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors",
+              "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring",
               showAll
                 ? "border-primary bg-primary/10 text-primary"
-                : "bg-card text-muted-foreground hover:bg-accent hover:text-foreground",
+                : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground",
             )}
           >
             <Layers className="size-3.5" aria-hidden />

@@ -106,14 +106,16 @@ export function StockSearch({ onSelect }: Props) {
             onKeyDown={(e) => {
               if (e.key === "Escape") setOpen(false);
             }}
-            placeholder="Search any NSE/BSE stock, e.g. TCS, ICICI, ETERNAL..."
+            placeholder="Search any NSE/BSE stock, e.g. TCS, ICICI, ETERNAL…"
+            name="stock-search"
+            spellCheck={false}
             aria-label="Search stocks"
             role="combobox"
             aria-expanded={open}
             aria-controls={listId}
             aria-autocomplete="list"
             autoComplete="off"
-            className="h-11 bg-card pl-9 text-base"
+            className="h-11 border-border bg-card pl-9 text-base"
           />
         </div>
         <Button type="submit" className="h-11 px-5">
@@ -130,7 +132,7 @@ export function StockSearch({ onSelect }: Props) {
         >
           {hits.length === 0 ? (
             <li className="px-3 py-3 text-sm text-muted-foreground">
-              {searching ? "Searching NSE & BSE..." : "No matching stocks found. Try an exact NSE ticker."}
+              {searching ? "Searching NSE & BSE…" : "No matching stocks found. Try an exact NSE ticker."}
             </li>
           ) : (
             hits.map((hit) => (
@@ -158,7 +160,7 @@ export function StockSearch({ onSelect }: Props) {
       ) : null}
 
       {error ? (
-        <p role="alert" className="mt-2 text-sm text-negative">
+        <p role="alert" aria-live="polite" className="mt-2 text-sm text-negative">
           {error}
         </p>
       ) : null}

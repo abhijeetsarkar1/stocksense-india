@@ -14,6 +14,8 @@ import { PageShell } from "@/components/stock/page-shell";
 import { PeersTab, type SortDir } from "@/components/stock/peers-tab";
 import { StockSearch } from "@/components/stock/stock-search";
 import { StockSummary } from "@/components/stock/stock-summary";
+import { StudioInsightCarousel } from "@/components/stock/studio-insight-carousel";
+import { useExperience } from "@/hooks/use-experience";
 import { useSavedStocks } from "@/hooks/use-saved-stocks";
 import { DEFAULT_TICKER, getStockBundle, listStocks, resolveTicker, type Ticker } from "@/lib/stock-data";
 import { cn } from "@/lib/utils";
@@ -136,6 +138,7 @@ function Index() {
   const [persona, setPersona] = useState<InvestorPersona>("balanced");
   const [refreshing, setRefreshing] = useState(false);
   const { user, loading: authLoading, mode } = useAuth();
+  const { isStudio } = useExperience();
 
   const handleRefresh = async () => {
     if (refreshing) return;
@@ -221,16 +224,42 @@ function Index() {
   const openStock = (symbol: string) =>
     void navigate({ to: ".", search: (prev) => ({ ...prev, ticker: symbol }) });
 
-      if (authLoading) {
-      return (
-        <div className="flex min-h-screen items-center justify-center bg-slate-950 text-sm text-slate-400">
-          Loading your workspace...
+  if (authLoading) {
+    return (
+      <div
+        aria-busy="true"
+        aria-label="Loading StockSense workspace"
+        className="mx-auto flex min-h-screen w-full max-w-6xl flex-col gap-6 bg-background px-4 py-8"
+      >
+        <div className="flex items-center justify-between gap-4 border-b border-border pb-4">
+          <div className="flex items-center gap-3">
+            <div className="size-8 animate-pulse rounded-lg bg-muted" />
+            <div className="space-y-1.5">
+              <div className="h-4 w-36 animate-pulse rounded bg-muted" />
+              <div className="h-3 w-48 animate-pulse rounded bg-muted/70" />
+            </div>
+          </div>
+          <div className="h-8 w-44 animate-pulse rounded-full bg-muted" />
         </div>
-      );
-    }
-    if (!user) return <LoginScreen />;
-    if (!mode) return <ModePickerScreen />;
-    if (mode === "trading") return <TradingComingSoonScreen />;
+        <div className="h-11 w-full animate-pulse rounded-xl bg-card border border-border" />
+        <div className="rounded-2xl border border-border bg-card p-6 space-y-6">
+          <div className="space-y-2">
+            <div className="h-3.5 w-32 animate-pulse rounded bg-muted" />
+            <div className="h-10 w-64 animate-pulse rounded bg-muted" />
+          </div>
+          <div className="grid grid-cols-1 gap-6 sm:grid-cols-3">
+            <div className="h-20 animate-pulse rounded-xl bg-panel" />
+            <div className="h-20 animate-pulse rounded-xl bg-panel" />
+            <div className="h-20 animate-pulse rounded-xl bg-panel" />
+          </div>
+          <div className="h-72 animate-pulse rounded-xl bg-panel" />
+        </div>
+      </div>
+    );
+  }
+  if (!user) return <LoginScreen />;
+  if (!mode) return <ModePickerScreen />;
+  if (mode === "trading") return <TradingComingSoonScreen />;
 
   return (
     <PageShell onPersonaChange={handlePersonaChange} persona={persona}>
@@ -267,18 +296,43 @@ function Index() {
         refreshing={refreshing}
       />
 
-      <Tabs value={activeTab} onValueChange={handleTabChange} className="mt-6">
-        <TabsList className="grid h-auto w-full grid-cols-3 sm:inline-flex sm:w-auto">
-          {TABS.map((t) => (
-            <TabsTrigger key={t.value} value={t.value} className="px-2 py-2 text-xs sm:px-4 sm:text-sm">
-              {t.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-        <TabsContent value="health" className="mt-6">
+      {isStudio ? <StudioInsightCarousel bundle={bundle} persona={persona} /> : null}
+
+      <Tabs value={activeTab} onValueChange={handleTabChange} className={cn("mt-6", isStudio && "mt-16 sm:mt-20")}>
+        <div data-studio-subnav="" className={cn(isStudio && "flex items-center justify-between gap-3")}>
+          <TabsList
+            className={cn(
+              "grid h-auto w-full grid-cols-3 sm:inline-flex sm:w-auto",
+              isStudio && "rounded-full border border-border bg-panel/85 p-1",
+            )}
+          >
+            {TABS.map((t) => (
+              <TabsTrigger
+                key={t.value}
+                value={t.value}
+                className={cn(
+                  "px-2 py-2 text-xs sm:px-4 sm:text-sm",
+                  isStudio && "rounded-full px-4 py-1.5 font-semibold",
+                )}
+              >
+                {t.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          {isStudio ? (
+            <span className="hidden items-center gap-2 text-xs font-medium text-muted-foreground sm:inline-flex">
+              <span translate="no" className="font-mono font-semibold text-foreground">
+                {stock.ticker}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{stock.name}</span>
+            </span>
+          ) : null}
+        </div>
+        <TabsContent value="health" className={cn("mt-6", isStudio && "mt-10 sm:mt-14")}>
           <HealthTab bundle={bundle} persona={persona} />
         </TabsContent>
-        <TabsContent value="peers" className="mt-6">
+        <TabsContent value="peers" className={cn("mt-6", isStudio && "mt-10 sm:mt-14")}>
           <PeersTab
             bundle={bundle}
             sortKey={sortKey}
@@ -287,7 +341,7 @@ function Index() {
             onSelectStock={openStock}
           />
         </TabsContent>
-        <TabsContent value="news" className="mt-6">
+        <TabsContent value="news" className={cn("mt-6", isStudio && "mt-10 sm:mt-14")}>
           <NewsTab bundle={bundle} />
         </TabsContent>
       </Tabs>

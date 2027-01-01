@@ -238,20 +238,45 @@ const m = (value: number, sectorMedian: number, fiveYearMedian: number): MetricP
 
 function buildSyntheticHistory(endPrice: number, points = 520): HistoricalCandle[] {
   const out: HistoricalCandle[] = [];
-  let cursor = endPrice * 0.84;
-  const step = (endPrice - cursor) / points;
   const now = new Date("2026-12-24T15:30:00+05:30");
   const baseVol = Math.max(250_000, Math.round(5_000_000_000 / Math.max(endPrice, 50)));
 
+  // Deterministic seeded pseudo-random walk (realistic equity path, never a periodic sine wave)
+  let seed = Math.max(1, Math.round(endPrice * 137) + points * 31);
+  const nextRand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+
+  const tradingDays: Date[] = [];
   for (let i = points; i >= 0; i--) {
     const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
     if (d.getDay() === 0 || d.getDay() === 6) continue;
-    const wave = Math.sin(i / 9) * (endPrice * 0.012);
-    const close = i === 0 ? endPrice : Number(Math.max(1, cursor + wave).toFixed(2));
-    const open = Number((close * (1 + Math.cos(i) * 0.005)).toFixed(2));
-    const high = Number((Math.max(open, close) * 1.009).toFixed(2));
-    const low = Number((Math.min(open, close) * 0.991).toFixed(2));
-    const volFactor = 0.7 + Math.abs(Math.sin(i * 1.7)) * 0.9;
+    tradingDays.push(d);
+  }
+  if (!tradingDays.length) return out;
+
+  // Build normalized log-return walk anchored exactly to endPrice on the final bar
+  const rawCloses: number[] = [100];
+  for (let idx = 1; idx < tradingDays.length; idx++) {
+    const shock = (nextRand() - 0.485) * 0.026;
+    const prev = rawCloses[idx - 1]!;
+    rawCloses.push(Math.max(10, prev * (1 + shock)));
+  }
+  const scale = endPrice / (rawCloses[rawCloses.length - 1] || 100);
+
+  for (let idx = 0; idx < tradingDays.length; idx++) {
+    const d = tradingDays[idx]!;
+    const close = idx === tradingDays.length - 1 ? endPrice : Number(Math.max(1, rawCloses[idx]! * scale).toFixed(2));
+    const prevClose = idx > 0 ? out[idx - 1]!.close : Number((close * 0.996).toFixed(2));
+    const gap = (nextRand() - 0.5) * 0.008;
+    const open = Number(Math.max(1, prevClose * (1 + gap)).toFixed(2));
+    const upperWick = 1 + nextRand() * 0.012;
+    const lowerWick = 1 - nextRand() * 0.012;
+    const high = Number((Math.max(open, close) * upperWick).toFixed(2));
+    const low = Number(Math.max(1, Math.min(open, close) * lowerWick).toFixed(2));
+    const moveMag = Math.abs(close - open) / Math.max(open, 1);
+    const volFactor = 0.55 + nextRand() * 0.9 + Math.min(moveMag * 18, 1.2);
     out.push({
       date: d.toISOString().slice(0, 10),
       timestamp: d.getTime(),
@@ -261,7 +286,6 @@ function buildSyntheticHistory(endPrice: number, points = 520): HistoricalCandle
       close,
       volume: Math.round(baseVol * volFactor),
     });
-    cursor += step;
   }
   return out;
 }
@@ -1464,82 +1488,85 @@ function classifyHeadlineSentiment(title: string): Sentiment {
 
 async function fetchYahooLive(ticker: string) {
   const symbols = [`${ticker}.NS`, `${ticker}.BO`];
+  const hosts = ["https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com"];
   for (const sym of symbols) {
-    try {
-      const [chartRes, quoteRes] = await Promise.all([
-        fetch(
-          `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?range=5y&interval=1d`,
-          {
-            headers: YAHOO_HEADERS,
-            signal: AbortSignal.timeout(6000),
-          },
-        ),
-        fetch(
-          `https://query2.finance.yahoo.com/v7/finance/quote?symbols=${encodeURIComponent(sym)}`,
-          {
-            headers: YAHOO_HEADERS,
-            signal: AbortSignal.timeout(6000),
-          },
-        ),
-      ]);
+    for (const host of hosts) {
+      try {
+        const [chartRes, quoteRes] = await Promise.all([
+          fetch(
+            `${host}/v8/finance/chart/${encodeURIComponent(sym)}?range=5y&interval=1d`,
+            {
+              headers: YAHOO_HEADERS,
+              signal: AbortSignal.timeout(8000),
+            },
+          ),
+          fetch(
+            `${host}/v7/finance/quote?symbols=${encodeURIComponent(sym)}`,
+            {
+              headers: YAHOO_HEADERS,
+              signal: AbortSignal.timeout(8000),
+            },
+          ),
+        ]);
 
-      if (!chartRes.ok) continue;
-      const chartJson = await chartRes.json();
-      const result = chartJson?.chart?.result?.[0];
-      const timestamps: number[] = result?.timestamp ?? [];
-      const quote = result?.indicators?.quote?.[0];
-      if (!timestamps.length || !quote) continue;
+        if (!chartRes.ok) continue;
+        const chartJson = await chartRes.json();
+        const result = chartJson?.chart?.result?.[0];
+        const timestamps: number[] = result?.timestamp ?? [];
+        const quote = result?.indicators?.quote?.[0];
+        if (!timestamps.length || !quote) continue;
 
-      const history: HistoricalCandle[] = [];
-      for (let i = 0; i < timestamps.length; i++) {
-        const ts = timestamps[i];
-        const c = quote.close?.[i];
-        const o = quote.open?.[i];
-        const h = quote.high?.[i];
-        const l = quote.low?.[i];
-        if (typeof ts === "number" && typeof c === "number" && c > 0) {
-          history.push({
-            date: new Date(ts * 1000).toISOString().slice(0, 10),
-            open: Number((o ?? c).toFixed(2)),
-            high: Number((h ?? c).toFixed(2)),
-            low: Number((l ?? c).toFixed(2)),
-            close: Number(c.toFixed(2)),
-            volume: quote.volume?.[i] ?? undefined,
-          });
+        const history: HistoricalCandle[] = [];
+        for (let i = 0; i < timestamps.length; i++) {
+          const ts = timestamps[i];
+          const c = quote.close?.[i];
+          const o = quote.open?.[i];
+          const h = quote.high?.[i];
+          const l = quote.low?.[i];
+          if (typeof ts === "number" && typeof c === "number" && c > 0) {
+            history.push({
+              date: new Date(ts * 1000).toISOString().slice(0, 10),
+              open: Number((o ?? c).toFixed(2)),
+              high: Number((h ?? c).toFixed(2)),
+              low: Number((l ?? c).toFixed(2)),
+              close: Number(c.toFixed(2)),
+              volume: quote.volume?.[i] ?? undefined,
+            });
+          }
         }
+
+        const quoteJson = quoteRes.ok ? await quoteRes.json() : null;
+        const q = quoteJson?.quoteResponse?.result?.[0] ?? {};
+        const meta = result?.meta ?? {};
+        const livePrice = Number(q.regularMarketPrice ?? meta.regularMarketPrice ?? history[history.length - 1]?.close ?? 0);
+        if (!livePrice) continue;
+
+        const lastTimestamp = timestamps[timestamps.length - 1];
+        const dataAsOf = lastTimestamp
+          ? new Date(lastTimestamp * 1000).toISOString().slice(0, 10)
+          : new Date().toISOString().slice(0, 10);
+
+        const industryGroup = getIndustryForTicker(ticker);
+        return {
+          symbol: sym,
+          companyName: (q.longName || q.shortName || SAMPLE_STOCKS[ticker]?.name || OTHER_PEERS[ticker]?.name || ticker) as string,
+          sector: (q.sector || industryGroup?.sector || SAMPLE_STOCKS[ticker]?.sector || "Indian Equities (NSE)") as string,
+          industry: (industryGroup?.label || (typeof q.industry === "string" ? q.industry : undefined)) as string | undefined,
+          price: Number(livePrice.toFixed(2)),
+          marketCapCr: q.marketCap ? Math.round(q.marketCap / 1e7) : (SAMPLE_STOCKS[ticker]?.marketCapCr ?? OTHER_PEERS[ticker]?.marketCapCr ?? 50000),
+          trailingPE: typeof q.trailingPE === "number" ? Number(q.trailingPE.toFixed(1)) : undefined,
+          forwardPE: typeof q.forwardPE === "number" ? Number(q.forwardPE.toFixed(1)) : undefined,
+          priceToBook: typeof q.priceToBook === "number" ? Number(q.priceToBook.toFixed(2)) : undefined,
+          dividendYield:
+            typeof q.trailingAnnualDividendYield === "number"
+              ? Number((q.trailingAnnualDividendYield * 100).toFixed(2))
+              : undefined,
+          history,
+          dataAsOf,
+        };
+      } catch {
+        // Try next Yahoo host or exchange suffix (.BO)
       }
-
-      const quoteJson = quoteRes.ok ? await quoteRes.json() : null;
-      const q = quoteJson?.quoteResponse?.result?.[0] ?? {};
-      const meta = result?.meta ?? {};
-      const livePrice = Number(q.regularMarketPrice ?? meta.regularMarketPrice ?? history[history.length - 1]?.close ?? 0);
-      if (!livePrice) continue;
-
-      const lastTimestamp = timestamps[timestamps.length - 1];
-      const dataAsOf = lastTimestamp
-        ? new Date(lastTimestamp * 1000).toISOString().slice(0, 10)
-        : new Date().toISOString().slice(0, 10);
-
-      const industryGroup = getIndustryForTicker(ticker);
-      return {
-        symbol: sym,
-        companyName: (q.longName || q.shortName || SAMPLE_STOCKS[ticker]?.name || OTHER_PEERS[ticker]?.name || ticker) as string,
-        sector: (q.sector || industryGroup?.sector || SAMPLE_STOCKS[ticker]?.sector || "Indian Equities (NSE)") as string,
-        industry: (industryGroup?.label || (typeof q.industry === "string" ? q.industry : undefined)) as string | undefined,
-        price: Number(livePrice.toFixed(2)),
-        marketCapCr: q.marketCap ? Math.round(q.marketCap / 1e7) : (SAMPLE_STOCKS[ticker]?.marketCapCr ?? OTHER_PEERS[ticker]?.marketCapCr ?? 50000),
-        trailingPE: typeof q.trailingPE === "number" ? Number(q.trailingPE.toFixed(1)) : undefined,
-        forwardPE: typeof q.forwardPE === "number" ? Number(q.forwardPE.toFixed(1)) : undefined,
-        priceToBook: typeof q.priceToBook === "number" ? Number(q.priceToBook.toFixed(2)) : undefined,
-        dividendYield:
-          typeof q.trailingAnnualDividendYield === "number"
-            ? Number((q.trailingAnnualDividendYield * 100).toFixed(2))
-            : undefined,
-        history,
-        dataAsOf,
-      };
-    } catch {
-      // Try next exchange suffix (.BO)
     }
   }
   return null;
@@ -3683,87 +3710,90 @@ function parseYahooChartCandles(
 async function fetchYahooChart(ticker: string, range: ChartRangeKey): Promise<ChartSeriesResult | null> {
   const cfg = YAHOO_RANGE_PARAMS[range];
   const symbols = [`${ticker}.NS`, `${ticker}.BO`];
+  const hosts = ["https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com"];
 
   for (const sym of symbols) {
-    try {
-      const res = await fetch(
-        `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?range=${cfg.yRange}&interval=${cfg.yInterval}`,
-        { headers: YAHOO_HEADERS, signal: AbortSignal.timeout(6000) },
-      );
-      if (!res.ok) continue;
-      const json = await res.json();
-      const result = json?.chart?.result?.[0];
-      const timestamps: number[] = result?.timestamp ?? [];
-      const quote = result?.indicators?.quote?.[0];
-      const meta = result?.meta ?? {};
-      const prevClose =
-        typeof meta.chartPreviousClose === "number"
-          ? Number(meta.chartPreviousClose.toFixed(2))
-          : typeof meta.previousClose === "number"
-            ? Number(meta.previousClose.toFixed(2))
-            : undefined;
-
-      let candles = timestamps.length && quote ? parseYahooChartCandles(timestamps, quote, range) : [];
-
-      // On weekends or pre-market hours, Yahoo 1d/5m may return < 2 bars. Pull the latest complete session from 5d/5m.
-      if (range === "1D" && candles.length < 2) {
-        const res5d = await fetch(
-          `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?range=5d&interval=5m`,
-          { headers: YAHOO_HEADERS, signal: AbortSignal.timeout(6000) },
+    for (const host of hosts) {
+      try {
+        const res = await fetch(
+          `${host}/v8/finance/chart/${encodeURIComponent(sym)}?range=${cfg.yRange}&interval=${cfg.yInterval}`,
+          { headers: YAHOO_HEADERS, signal: AbortSignal.timeout(8000) },
         );
-        if (res5d.ok) {
-          const json5d = await res5d.json();
-          const r5d = json5d?.chart?.result?.[0];
-          const ts5d: number[] = r5d?.timestamp ?? [];
-          const q5d = r5d?.indicators?.quote?.[0];
-          if (ts5d.length && q5d) {
-            const lastDay = formatIstDayKey(ts5d[ts5d.length - 1]!);
-            const sessionTs: number[] = [];
-            const sessionQuote = {
-              open: [] as (number | null)[],
-              high: [] as (number | null)[],
-              low: [] as (number | null)[],
-              close: [] as (number | null)[],
-              volume: [] as (number | null)[],
-            };
-            let prevSessionClose: number | undefined;
-            for (let i = 0; i < ts5d.length; i++) {
-              const t = ts5d[i]!;
-              const c = q5d.close?.[i];
-              if (formatIstDayKey(t) === lastDay) {
-                sessionTs.push(t);
-                sessionQuote.open.push(q5d.open?.[i] ?? null);
-                sessionQuote.high.push(q5d.high?.[i] ?? null);
-                sessionQuote.low.push(q5d.low?.[i] ?? null);
-                sessionQuote.close.push(c ?? null);
-                sessionQuote.volume.push(q5d.volume?.[i] ?? null);
-              } else if (typeof c === "number" && c > 0) {
-                prevSessionClose = Number(c.toFixed(2));
-              }
-            }
-            candles = parseYahooChartCandles(sessionTs, sessionQuote, "1D");
-            if (candles.length >= 2) {
-              return {
-                candles,
-                interval: cfg.label,
-                previousClose: prevSessionClose ?? prevClose,
-                isLive: true,
+        if (!res.ok) continue;
+        const json = await res.json();
+        const result = json?.chart?.result?.[0];
+        const timestamps: number[] = result?.timestamp ?? [];
+        const quote = result?.indicators?.quote?.[0];
+        const meta = result?.meta ?? {};
+        const prevClose =
+          typeof meta.chartPreviousClose === "number"
+            ? Number(meta.chartPreviousClose.toFixed(2))
+            : typeof meta.previousClose === "number"
+              ? Number(meta.previousClose.toFixed(2))
+              : undefined;
+
+        let candles = timestamps.length && quote ? parseYahooChartCandles(timestamps, quote, range) : [];
+
+        // On weekends or pre-market hours, Yahoo 1d/5m may return < 2 bars. Pull the latest complete session from 5d/5m.
+        if (range === "1D" && candles.length < 2) {
+          const res5d = await fetch(
+            `${host}/v8/finance/chart/${encodeURIComponent(sym)}?range=5d&interval=5m`,
+            { headers: YAHOO_HEADERS, signal: AbortSignal.timeout(8000) },
+          );
+          if (res5d.ok) {
+            const json5d = await res5d.json();
+            const r5d = json5d?.chart?.result?.[0];
+            const ts5d: number[] = r5d?.timestamp ?? [];
+            const q5d = r5d?.indicators?.quote?.[0];
+            if (ts5d.length && q5d) {
+              const lastDay = formatIstDayKey(ts5d[ts5d.length - 1]!);
+              const sessionTs: number[] = [];
+              const sessionQuote = {
+                open: [] as (number | null)[],
+                high: [] as (number | null)[],
+                low: [] as (number | null)[],
+                close: [] as (number | null)[],
+                volume: [] as (number | null)[],
               };
+              let prevSessionClose: number | undefined;
+              for (let i = 0; i < ts5d.length; i++) {
+                const t = ts5d[i]!;
+                const c = q5d.close?.[i];
+                if (formatIstDayKey(t) === lastDay) {
+                  sessionTs.push(t);
+                  sessionQuote.open.push(q5d.open?.[i] ?? null);
+                  sessionQuote.high.push(q5d.high?.[i] ?? null);
+                  sessionQuote.low.push(q5d.low?.[i] ?? null);
+                  sessionQuote.close.push(c ?? null);
+                  sessionQuote.volume.push(q5d.volume?.[i] ?? null);
+                } else if (typeof c === "number" && c > 0) {
+                  prevSessionClose = Number(c.toFixed(2));
+                }
+              }
+              candles = parseYahooChartCandles(sessionTs, sessionQuote, "1D");
+              if (candles.length >= 2) {
+                return {
+                  candles,
+                  interval: cfg.label,
+                  previousClose: prevSessionClose ?? prevClose,
+                  isLive: true,
+                };
+              }
             }
           }
         }
-      }
 
-      if (candles.length >= 2) {
-        return {
-          candles,
-          interval: cfg.label,
-          previousClose: prevClose,
-          isLive: true,
-        };
+        if (candles.length >= 2) {
+          return {
+            candles,
+            interval: cfg.label,
+            previousClose: prevClose,
+            isLive: true,
+          };
+        }
+      } catch {
+        // Try next Yahoo host or exchange suffix (.BO)
       }
-    } catch {
-      // Try next exchange suffix (.BO)
     }
   }
   return null;
@@ -4244,7 +4274,7 @@ export const fetchLiveStockBundleFn = createServerFn({ method: "POST" })
             price: liveStock.price,
             market_cap_cr: liveStock.marketCapCr,
             fundamentals_json: envelope,
-            history_json: (liveStock.history ?? []).slice(-520),
+            history_json: (liveStock.history ?? []).slice(-1300),
             data_as_of: dataAsOf,
             checked_at: nowIso,
           },
