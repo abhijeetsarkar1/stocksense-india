@@ -21,6 +21,7 @@ import {
 } from "./analysis";
 import { getLakshmiLanguage, type LakshmiLanguageCode } from "./lakshmi-languages";
 import type { MetricKey, StockBundle } from "./stock-data";
+import { computeIntrinsicValuation, type ValuationSummary } from "./valuation";
 
 export interface LakshmiMetricContext {
   key: MetricKey;
@@ -100,6 +101,7 @@ export interface LakshmiStockContext {
         optimistic: LakshmiForecastScenarioSummary;
       }
     | undefined;
+  valuation?: ValuationSummary | undefined;
 }
 
 export type RiskBucketId = "safe" | "moderate" | "aggressive";
@@ -881,6 +883,16 @@ export function serializeLakshmiContext(
     }
   }
 
+  const valuation =
+    bundle.valuation ??
+    computeIntrinsicValuation({
+      stock,
+      statements: statements?.items,
+      peers: peers.items,
+      niftyHistory: bundle.niftyHistory,
+      yahooBeta: bundle.yahooBeta,
+    });
+
   return {
     ticker: stock.ticker,
     companyName: stock.name,
@@ -909,6 +921,7 @@ export function serializeLakshmiContext(
     upcomingQuarterNote: statements?.items.upcomingExpectation?.marketNote,
     chartTrend: computeChartTrend(bundle),
     forecastScenarios,
+    valuation,
   };
 }
 
@@ -2431,6 +2444,16 @@ export function buildLakshmiSystemPrompt(
     ? `PRICE CHART TREND: 1-year price change ${effectiveCtx.chartTrend.oneYearReturnPct !== null ? `${effectiveCtx.chartTrend.oneYearReturnPct > 0 ? "+" : ""}${effectiveCtx.chartTrend.oneYearReturnPct}%` : "N/A"}, vs. 200-day average ${effectiveCtx.chartTrend.vs200DayAvgPct !== null ? `${effectiveCtx.chartTrend.vs200DayAvgPct > 0 ? "+" : ""}${effectiveCtx.chartTrend.vs200DayAvgPct}%` : "N/A"} (${effectiveCtx.chartTrend.trendLabel}).`
     : "";
 
+  const valuationBlock = effectiveCtx?.valuation
+    ? [
+        `INTRINSIC VALUATION ENGINE (Brealey, Myers, Allen & Edmans — DCF, PVGO, DDM & CAPM):`,
+        `- DCF Fair Value (${effectiveCtx.valuation.dcf.methodology}): ₹${effectiveCtx.valuation.dcf.fairValuePerShare.toLocaleString("en-IN", { maximumFractionDigits: 1 })} vs. Current Price ₹${effectiveCtx.valuation.currentPrice.toLocaleString("en-IN")} (${effectiveCtx.valuation.dcf.upsidePct >= 0 ? "+" : ""}${effectiveCtx.valuation.dcf.upsidePct.toFixed(1)}% upside, Margin of Safety ${effectiveCtx.valuation.dcf.marginOfSafetyPct >= 0 ? "+" : ""}${effectiveCtx.valuation.dcf.marginOfSafetyPct.toFixed(1)}%, Stance: ${effectiveCtx.valuation.dcf.stance})`,
+        `- Risk & Discount Rate (CAPM): Adjusted Beta ${effectiveCtx.valuation.beta.adjustedBeta.toFixed(2)} (Raw ${effectiveCtx.valuation.beta.rawBeta.toFixed(2)}, Source: ${effectiveCtx.valuation.beta.sourceLabel}) | Cost of Equity ${effectiveCtx.valuation.costOfCapital.costOfEquityPct.toFixed(2)}% | ${effectiveCtx.valuation.costOfCapital.discountRateLabel} ${effectiveCtx.valuation.costOfCapital.discountRatePct.toFixed(2)}%`,
+        `- Income vs. Growth Split (PVGO): No-Growth Value ₹${effectiveCtx.valuation.pvgo.noGrowthValuePerShare.toLocaleString("en-IN", { maximumFractionDigits: 1 })} | Growth Premium (PVGO) ${effectiveCtx.valuation.pvgo.pvgoPctOfPrice.toFixed(1)}% of share price (${effectiveCtx.valuation.pvgo.classification})`,
+        `- Dividend Discount Model (DDM): ${effectiveCtx.valuation.ddm.applicable && effectiveCtx.valuation.ddm.fairValuePerShare !== null ? `₹${effectiveCtx.valuation.ddm.fairValuePerShare.toLocaleString("en-IN", { maximumFractionDigits: 1 })} (Yield ${effectiveCtx.valuation.ddm.dividendYieldPct.toFixed(2)}%)` : effectiveCtx.valuation.ddm.message}`,
+      ].join("\n")
+    : "";
+
   const capturedSummary = options?.advisorProfile
     ? formatCapturedProfileSummary(options.advisorProfile, "en")
     : null;
@@ -2487,6 +2510,7 @@ export function buildLakshmiSystemPrompt(
         `Current Price: ₹${effectiveCtx.price.toLocaleString("en-IN")} | Market Size: ₹${effectiveCtx.marketCapCr.toLocaleString("en-IN")} Cr`,
         `Overall Rule-Based Health: ${effectiveCtx.verdictLabel} (Business Quality ${effectiveCtx.qualityScore}/${effectiveCtx.qualityMax}, Price Fairness ${effectiveCtx.valuationScore}/${effectiveCtx.valuationMax})`,
         chartBlock,
+        valuationBlock,
         forecastBlock,
         ``,
         `DETAILED METRICS (TRANSLATE INTO PLAIN LANGUAGE — DO NOT COPY RAW ACRONYMS):`,
@@ -3208,6 +3232,107 @@ export function generateDeterministicLakshmiReply(
     const verdict = formatTailoredSuitabilityVerdict(effectiveCtx, mergedGoal, languageCode);
     return {
       ...verdict,
+      updatedAdvisorProfile: mergedAdvisor,
+      researchTrace: analystTrace,
+    };
+  }
+
+  // 1b. Intrinsic Valuation, DCF Fair Value, PVGO Growth Premium, DDM & CAPM Beta inquiry
+  const asksSpecificRatio = /\b(p\/?e|price[- ]to[- ]earnings|peg|p\/?b|price[- ]to[- ]book|ev\s*\/?\s*ebitda|ebitda)\b/i.test(qLower);
+  const asksValuation =
+    !asksSpecificRatio &&
+    (/\b(overvalued|undervalued|fair\s*value|fairly\s*priced|fair\s*price|intrinsic|dcf|ddm|pvgo|wacc|capm|beta|discount\s*rate|margin\s*of\s*safety|worth\s+today|mehnga|sasta)\b/i.test(
+      qLower,
+    ) ||
+      /(महंगा|सस्ता|सही\s*भाव|भाव\s*सही|उचित\s*मूल्य)/.test(qLower));
+
+  if (asksValuation && effectiveCtx.valuation) {
+    const v = effectiveCtx.valuation;
+    const fmtRs = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
+    const stanceHi =
+      v.dcf.stance === "Undervalued"
+        ? "उचित मूल्य से सस्ता (Undervalued)"
+        : v.dcf.stance === "Fairly Priced"
+          ? "लगभग सही भाव पर (Fairly Priced)"
+          : "उचित मूल्य से महंगा (Richly Priced)";
+    const stanceHinglish =
+      v.dcf.stance === "Undervalued"
+        ? "Fair value se sasta (Undervalued)"
+        : v.dcf.stance === "Fairly Priced"
+          ? "Lagbhag sahi bhav par (Fairly Priced)"
+          : "Fair value se mehnga (Richly Priced)";
+    const betaRiskEn =
+      v.beta.adjustedBeta < 0.85
+        ? "calmer than the broader Nifty 50 market"
+        : v.beta.adjustedBeta <= 1.15
+          ? "moves roughly in line with the Nifty 50 market"
+          : "swings more sharply than the Nifty 50 market";
+    const betaRiskHi =
+      v.beta.adjustedBeta < 0.85
+        ? "Nifty 50 की तुलना में कम उतार-चढ़ाव वाला (स्थिर)"
+        : v.beta.adjustedBeta <= 1.15
+          ? "Nifty 50 के लगभग बराबर उतार-चढ़ाव वाला"
+          : "Nifty 50 की तुलना में ज़्यादा तेज़ उतार-चढ़ाव वाला";
+    const betaRiskHinglish =
+      v.beta.adjustedBeta < 0.85
+        ? "Nifty 50 ke mukable kam utaar-chadhav wala (zyada steady)"
+        : v.beta.adjustedBeta <= 1.15
+          ? "Nifty 50 ke lagbhag barabar move karne wala"
+          : "Nifty 50 se zyada tez utaar-chadhav wala (higher swing)";
+    const upsideStr = `${v.dcf.upsidePct >= 0 ? "+" : ""}${v.dcf.upsidePct.toFixed(1)}%`;
+    const mosStr = `${v.dcf.marginOfSafetyPct >= 0 ? "+" : ""}${v.dcf.marginOfSafetyPct.toFixed(1)}%`;
+
+    if (languageCode === "hi") {
+      return {
+        answer: [
+          `**${effectiveCtx.companyName} (${effectiveCtx.ticker}) — क्या यह शेयर महंगा है या सही भाव पर?**`,
+          `• **नकद कमाई के आधार पर सही मूल्य (DCF Fair Value):** हमारे 5-साल के अनुमानित नकद प्रवाह मॉडल के हिसाब से इसका उचित मूल्य लगभग **${fmtRs(v.dcf.fairValuePerShare)}** आता है, जबकि बाज़ार भाव **${fmtRs(v.currentPrice)}** है (${upsideStr}, सुरक्षा मार्जिन ${mosStr}) — संकेत: **${stanceHi}**।`,
+          `• **वर्तमान कमाई बनाम भविष्य की बढ़त (PVGO):** आज के भाव का लगभग **${v.pvgo.pvgoPctOfPrice.toFixed(0)}%** भविष्य की ग्रोथ की उम्मीदों से आ रहा है (बिना ग्रोथ के वर्तमान कमाई का मूल्य ~**${fmtRs(v.pvgo.noGrowthValuePerShare)}** — श्रेणी: *${v.pvgo.classification}*)।`,
+          `• **शेयर का जोखिम (CAPM Beta ${v.beta.adjustedBeta.toFixed(2)}):** यह शेयर ${betaRiskHi} है (${v.beta.sourceLabel})। इस जोखिम के कारण मॉडल भविष्य की कमाई को **${v.costOfCapital.discountRatePct.toFixed(2)}%** (${v.costOfCapital.discountRateLabel}) की दर से आज के मूल्य में बदलता है।`,
+          v.ddm.applicable && v.ddm.fairValuePerShare !== null
+            ? `• **लाभांश मॉडल (DDM):** ${v.ddm.dividendYieldPct.toFixed(2)}% डिविडेंड के आधार पर आय-केंद्रित मूल्य **${fmtRs(v.ddm.fairValuePerShare)}** है।`
+            : `• **लाभांश मॉडल (DDM):** यह कंपनी पूरा मुनाफा कारोबार बढ़ाने में दोबारा लगाती है, इसलिए नकद प्रवाह (DCF) और ग्रोथ हिस्सा (PVGO) देखना बेहतर है।`,
+          `• **खुद परखें:** Financial Health टैब के **Intrinsic Valuation & Fair Value** कार्ड में *"Show My Math"* खोलकर आप ग्रोथ और डिस्काउंट दर के स्लाइडर बदलकर तुरंत नया फेयर वैल्यू देख सकते हैं।`,
+          ``,
+          sebiFooter("hi"),
+        ].join("\n"),
+        updatedAdvisorProfile: mergedAdvisor,
+        researchTrace: analystTrace,
+      };
+    }
+
+    if (languageCode === "hi-Latn") {
+      return {
+        answer: [
+          `**${effectiveCtx.companyName} (${effectiveCtx.ticker}) — Kya yeh stock overvalued hai ya fair price par?**`,
+          `• **Cash-Flow Fair Value (DCF):** Hamare 5-year Discounted Cash Flow model ke hisaab se iska fair value lagbhag **${fmtRs(v.dcf.fairValuePerShare)}** aata hai, jabki abhi market price **${fmtRs(v.currentPrice)}** hai (${upsideStr} vs. fair value, Margin of Safety ${mosStr}) — verdict: **${stanceHinglish}**.`,
+          `• **Current Earnings vs. Future Growth (PVGO):** Aaj ke share price ka lagbhag **${v.pvgo.pvgoPctOfPrice.toFixed(0)}%** hissa future growth expectations (PVGO) se aa raha hai (bina growth ke steady earnings value ~**${fmtRs(v.pvgo.noGrowthValuePerShare)}** — style: *${v.pvgo.classification}*).`,
+          `• **Risk & Market Swing (CAPM Beta ${v.beta.adjustedBeta.toFixed(2)}):** Yeh stock ${betaRiskHinglish} hai (${v.beta.sourceLabel}). Isi risk ke hisaab se future cash flows ko **${v.costOfCapital.discountRatePct.toFixed(2)}%** (${v.costOfCapital.discountRateLabel}) par discount kiya gaya hai.`,
+          v.ddm.applicable && v.ddm.fairValuePerShare !== null
+            ? `• **Dividend Model (DDM):** ${v.ddm.dividendYieldPct.toFixed(2)}% dividend yield ke hisaab se dividend-only fair value **${fmtRs(v.ddm.fairValuePerShare)}** banta hai.`
+            : `• **Dividend Model (DDM):** Company apna 100% profit business grow karne mein reinvest karti hai, isliye DCF aur PVGO zyada relevant hain.`,
+          `• **Try it live:** Financial Health tab mein **Intrinsic Valuation & Fair Value** card ke andar *"Show My Math"* khol kar aap growth aur discount rate sliders ghuma kar khud test kar sakte hain.`,
+          ``,
+          sebiFooter("hi-Latn"),
+        ].join("\n"),
+        updatedAdvisorProfile: mergedAdvisor,
+        researchTrace: analystTrace,
+      };
+    }
+
+    return {
+      answer: [
+        `**Is ${effectiveCtx.companyName} (${effectiveCtx.ticker}) overvalued? Here is the plain-English valuation breakdown:**`,
+        `• **Cash-Flow Fair Value (DCF):** Based on the cash this business is projected to generate over the next 5 years and beyond, our Discounted Cash Flow (DCF) fair value is **${fmtRs(v.dcf.fairValuePerShare)}** vs. today's market price of **${fmtRs(v.currentPrice)}** (${upsideStr} implied difference, Margin of Safety **${mosStr}**) — stance: **${v.dcf.stance}**.`,
+        `• **How Much Growth You're Paying For (PVGO):** About **${v.pvgo.pvgoPctOfPrice.toFixed(0)}%** of today's share price comes from future growth expectations (Present Value of Growth Opportunities), while steady no-growth earnings alone are worth ~**${fmtRs(v.pvgo.noGrowthValuePerShare)}** — making this a **${v.pvgo.classification}**.`,
+        `• **Risk & Discount Rate (CAPM Beta ${v.beta.adjustedBeta.toFixed(2)}):** Historically, this stock is ${betaRiskEn} *(source: ${v.beta.sourceLabel})*. That risk translates into a **${v.costOfCapital.discountRatePct.toFixed(2)}%** ${v.costOfCapital.discountRateLabel} hurdle rate used to discount future cash flows back to today.`,
+        v.ddm.applicable && v.ddm.fairValuePerShare !== null
+          ? `• **Dividend Valuation (DDM):** Looking strictly at its **${v.ddm.dividendYieldPct.toFixed(2)}%** cash dividend stream, the Dividend Discount Model values the share at **${fmtRs(v.ddm.fairValuePerShare)}**.`
+          : `• **Dividend Valuation (DDM):** ${v.ddm.message}`,
+        `• **Explore the numbers:** Open **"Show My Math"** in the **Intrinsic Valuation & Fair Value** card under Financial Health to adjust the Terminal Growth and Discount Rate sliders live.`,
+        ``,
+        sebiFooter("en"),
+      ].join("\n"),
       updatedAdvisorProfile: mergedAdvisor,
       researchTrace: analystTrace,
     };

@@ -7,6 +7,20 @@
       "source": "Aduhax16/apple-style-ui-skill",
       "sourceType": "github"
     },
+    "company-valuation": {
+      "commit": "f318f0d19a953b8633db383c7002b359efce02a0",
+      "computedHash": "c8ee3c4e17173649caa3ef5e55d3ce9614064f0fe8f431fd4923d84a8fe06f07",
+      "skillPath": "plugins/market-analysis/skills/company-valuation/SKILL.md",
+      "source": "himself65/finance-skills",
+      "sourceType": "github"
+    },
+    "dcf-valuation": {
+      "commit": "9c4c7d5cd2813a8936bf2c9fdb174ea883b85a11",
+      "computedHash": "aee0e5e587c60c17188632d918b3982821b75b2ee2b0f77c1af9461e4ea7ba11",
+      "skillPath": "dcf-valuation/SKILL.md",
+      "source": "claude-office-skills/skills",
+      "sourceType": "github"
+    },
     "frontend-design": {
       "commit": "719bc4d770751e89b8937629f83a2f87bcdef070",
       "computedHash": "83485963700bcf11d5bf78118facb301676b69d918fee2e45a95e7f1a2840f6c",

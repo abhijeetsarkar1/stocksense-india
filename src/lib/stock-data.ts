@@ -6,6 +6,7 @@ import {
   normalizeParentSector,
 } from "../data/peerFallbacks";
 import { computeVerdict } from "./analysis";
+import { computeIntrinsicValuation, type ValuationSummary } from "./valuation";
 import {
   buildEducationalGttPlan,
   buildLakshmiSystemPrompt,
@@ -211,11 +212,14 @@ export interface UpcomingQuarterExpectation {
   marketNote: string;
 }
 
+export type ReportingBasis = "consolidated" | "standalone";
+
 export interface FinancialStatements {
   quarterly: StatementTable;
   profitLoss: StatementTable;
   balanceSheet: StatementTable;
   cashFlow: StatementTable;
+  reportingBasis?: ReportingBasis | undefined;
   upcomingExpectation?: UpcomingQuarterExpectation | undefined;
   investorRelationsUrl?: string | undefined;
   companyWebsiteUrl?: string | undefined;
@@ -229,6 +233,9 @@ export interface StockBundle {
   fundamentals: SourceMeta;
   statements?: Sourced<FinancialStatements> | undefined;
   institutionalOwnership?: LakshmiInstitutionalOwnership | undefined;
+  valuation?: ValuationSummary | undefined;
+  niftyHistory?: HistoricalCandle[] | undefined;
+  yahooBeta?: number | undefined;
   peers: Sourced<PeerRow[]>;
   news: Sourced<NewsItem[]>;
   macro: Sourced<MacroItem[]>;
@@ -386,7 +393,7 @@ const SAMPLE_STOCKS: Record<string, Stock> = {
       revCagr5: m(12.6, 8.5, 11.0),
       profitCagr3: m(8.2, 10.5, 9.5),
       profitCagr5: m(11.8, 9.0, 11.0),
-      cfoEbitda: m(78, 72, 74),
+      cfoEbitda: m(106, 78, 96),
       debtEquity: m(0.44, 0.6, 0.48),
       interestCoverage: m(6.2, 7.5, 5.8),
       promoter: m(50.1, 51.0, 50.3),
@@ -1352,6 +1359,13 @@ function buildFallbackBundle(rawTicker: string): StockBundle {
 
   const fallbackBrokers = SAMPLE_BROKERS[clean] ?? buildFundamentalAnalystViews(stock, DATA_AS_OF);
   const fallbackStatements = buildFallbackStatements(stock);
+  const fallbackPeerItems = [finalizePeerRow(toPeerRow(stock)), ...peers];
+  const fallbackValuation = computeIntrinsicValuation({
+    stock,
+    statements: fallbackStatements,
+    peers: fallbackPeerItems,
+    newsItems: SAMPLE_NEWS[clean],
+  });
 
   return {
     stock,
@@ -1363,6 +1377,7 @@ function buildFallbackBundle(rawTicker: string): StockBundle {
       syncStatus: "fallback",
       items: fallbackStatements,
     },
+    valuation: fallbackValuation,
     peers: {
       source:
         peerTier === "curated-fallback"
@@ -1375,7 +1390,7 @@ function buildFallbackBundle(rawTicker: string): StockBundle {
       asOf: DATA_AS_OF,
       syncStatus: "fallback",
       peerTier,
-      items: [finalizePeerRow(toPeerRow(stock)), ...peers],
+      items: fallbackPeerItems,
     },
     news: { source: "Curated market digest", asOf: "2026-12-23", syncStatus: "fallback", items: SAMPLE_NEWS[clean] ?? [] },
     macro: { source: "Sector macro digest", asOf: DATA_AS_OF, syncStatus: "fallback", items: fallbackMacro },
@@ -1626,6 +1641,7 @@ async function fetchYahooLive(ticker: string) {
             typeof q.trailingAnnualDividendYield === "number"
               ? Number((q.trailingAnnualDividendYield * 100).toFixed(2))
               : undefined,
+          beta: typeof q.beta === "number" && Number.isFinite(q.beta) ? Number(q.beta.toFixed(2)) : undefined,
           history,
           dataAsOf,
         };
@@ -1635,6 +1651,60 @@ async function fetchYahooLive(ticker: string) {
     }
   }
   return null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Nifty 50 (^NSEI) Benchmark History — 1-Hour Server-Side Cache      */
+/* ------------------------------------------------------------------ */
+
+const NIFTY50_CACHE_TTL_MS = 60 * 60 * 1000;
+let nifty50Cache: { expiresAt: number; candles: HistoricalCandle[] } | null = null;
+
+async function fetchNifty50History(): Promise<HistoricalCandle[]> {
+  if (nifty50Cache && nifty50Cache.expiresAt > Date.now() && nifty50Cache.candles.length >= 60) {
+    return nifty50Cache.candles;
+  }
+
+  const hosts = ["https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com"];
+  for (const host of hosts) {
+    try {
+      const res = await fetch(
+        `${host}/v8/finance/chart/${encodeURIComponent("^NSEI")}?range=5y&interval=1d`,
+        { headers: YAHOO_HEADERS, signal: AbortSignal.timeout(7000) },
+      );
+      if (!res.ok) continue;
+      const json = await res.json();
+      const result = json?.chart?.result?.[0];
+      const timestamps: number[] = result?.timestamp ?? [];
+      const quote = result?.indicators?.quote?.[0];
+      if (!timestamps.length || !quote) continue;
+
+      const candles: HistoricalCandle[] = [];
+      for (let i = 0; i < timestamps.length; i++) {
+        const ts = timestamps[i];
+        const c = quote.close?.[i];
+        if (typeof ts === "number" && typeof c === "number" && c > 0) {
+          const o = quote.open?.[i];
+          const h = quote.high?.[i];
+          const l = quote.low?.[i];
+          candles.push({
+            date: new Date(ts * 1000).toISOString().slice(0, 10),
+            open: Number((o ?? c).toFixed(2)),
+            high: Number((h ?? c).toFixed(2)),
+            low: Number((l ?? c).toFixed(2)),
+            close: Number(c.toFixed(2)),
+          });
+        }
+      }
+      if (candles.length >= 60) {
+        nifty50Cache = { expiresAt: Date.now() + NIFTY50_CACHE_TTL_MS, candles };
+        return candles;
+      }
+    } catch {
+      // Try next Yahoo host
+    }
+  }
+  return nifty50Cache?.candles ?? [];
 }
 
 async function fetchGoogleNewsRss(queryTerm: string, ticker: string): Promise<NewsItem[]> {
@@ -1732,6 +1802,7 @@ interface ScreenerCompanyData {
   instHolding?: number | undefined;
   holding?: HoldingTrend | undefined;
   creditRatings?: BrokerCall[] | undefined;
+  reportingBasis?: ReportingBasis | undefined;
   statements?: FinancialStatements | undefined;
 }
 
@@ -2528,6 +2599,47 @@ function extractRangesTableValue(sectionHtml: string, tableTitlePattern: RegExp,
  * Fetches and parses Screener.in public company financials (ratios, CAGR tables,
  * P&L, Balance Sheet, Cash Flow, and Shareholding) in a single HTTP request.
  */
+/**
+ * Detects whether a Screener.in company page is Consolidated or Standalone, and
+ * extracts any "View Consolidated" upgrade link when a company with subsidiaries
+ * was accidentally loaded on its Standalone URL.
+ */
+export function detectScreenerReportingBasis(
+  pageHtml: string,
+  finalUrl: string,
+): { basis: ReportingBasis; consolidatedUpgradeUrl: string | null } {
+  const urlIsConsolidated = /\/consolidated\/?(?:\?.*)?$/i.test(finalUrl);
+  const htmlSaysConsolidated =
+    /consolidated\s+figures\s+in/i.test(pageHtml) ||
+    /view\s+standalone/i.test(pageHtml);
+
+  if (urlIsConsolidated || htmlSaysConsolidated) {
+    return { basis: "consolidated", consolidatedUpgradeUrl: null };
+  }
+
+  // Check if Screener offers a "View Consolidated" toggle link on this Standalone page
+  const explicitLink =
+    pageHtml.match(
+      /<a[^>]+href=["']([^"']*\/company\/[^"']+\/consolidated\/?)["'][^>]*>[\s\S]*?view\s+consolidated[\s\S]*?<\/a>/i,
+    )?.[1] ??
+    pageHtml.match(
+      /<a[^>]+href=["'](\/company\/[^"']+\/consolidated\/?)["'][^>]*>/i,
+    )?.[1];
+
+  const consolidatedUpgradeUrl = explicitLink
+    ? explicitLink.startsWith("http")
+      ? explicitLink
+      : `https://www.screener.in${explicitLink}`
+    : null;
+
+  return { basis: "standalone", consolidatedUpgradeUrl };
+}
+
+/**
+ * Fetches rich fundamentals & full financial statements from Screener.in (top ratios, P&L,
+ * Balance Sheet, Cash Flow, and Shareholding) in a single HTTP request.
+ * Strictly prioritizes Consolidated statements over Standalone whenever subsidiaries exist.
+ */
 async function fetchScreenerCompanyData(
   ticker: string,
   timeoutMs = 5500,
@@ -2542,11 +2654,11 @@ async function fetchScreenerCompanyData(
   let refererUrl = pageUrls[0]!;
   let warehouseId: string | null = null;
 
-  const tryUrl = async (url: string): Promise<boolean> => {
+  const tryUrl = async (url: string, reqTimeoutMs = timeoutMs): Promise<boolean> => {
     try {
       const res = await fetch(url, {
         headers: SCREENER_HEADERS,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(reqTimeoutMs),
       });
       if (!res.ok) return false;
       const text = await res.text();
@@ -2554,7 +2666,7 @@ async function fetchScreenerCompanyData(
       if (!match?.[1]) return false;
       html = text;
       warehouseId = match[1];
-      refererUrl = url;
+      refererUrl = res.url || url;
       return true;
     } catch {
       return false;
@@ -2575,7 +2687,14 @@ async function fetchScreenerCompanyData(
         const hits: Array<{ url?: string }> = await searchRes.json();
         const firstUrl = hits?.[0]?.url;
         if (firstUrl && firstUrl.startsWith("/company/")) {
-          await tryUrl(`https://www.screener.in${firstUrl}`);
+          // Always prioritize Consolidated URL before Standalone on search fallback
+          const normalized = firstUrl.endsWith("/") ? firstUrl : `${firstUrl}/`;
+          const searchCandidates = /\/consolidated\/$/i.test(normalized)
+            ? [`https://www.screener.in${normalized}`]
+            : [`https://www.screener.in${normalized}consolidated/`, `https://www.screener.in${normalized}`];
+          for (const candidate of searchCandidates) {
+            if (await tryUrl(candidate)) break;
+          }
         }
       }
     } catch {
@@ -2584,6 +2703,18 @@ async function fetchScreenerCompanyData(
   }
 
   if (!warehouseId || !html) return null;
+
+  // Enforce Consolidated Priority: if we landed on Standalone HTML that links to "View Consolidated",
+  // upgrade immediately to the Consolidated page so P&L, Balance Sheet, and Cash Flow share one Consolidated basis.
+  let basisCheck = detectScreenerReportingBasis(html, refererUrl);
+  if (basisCheck.basis === "standalone" && basisCheck.consolidatedUpgradeUrl) {
+    const upgraded = await tryUrl(basisCheck.consolidatedUpgradeUrl, Math.max(timeoutMs, 6500));
+    if (upgraded && html) {
+      basisCheck = detectScreenerReportingBasis(html, refererUrl);
+    }
+  }
+
+  const reportingBasis: ReportingBasis = basisCheck.basis;
   const pageHtml: string = html;
 
   const nameMatch = pageHtml.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
@@ -2852,6 +2983,7 @@ async function fetchScreenerCompanyData(
         profitLoss: profitLossTable,
         balanceSheet: balanceSheetTable,
         cashFlow: cashFlowTable,
+        reportingBasis,
         investorRelationsUrl,
         companyWebsiteUrl,
         bseFilingsUrl,
@@ -2862,6 +2994,7 @@ async function fetchScreenerCompanyData(
   return {
     warehouseId,
     refererUrl,
+    reportingBasis,
     name,
     sector,
     industry,
@@ -3072,17 +3205,26 @@ async function fetchYahooAnalystAndEarnings(
   ticker: string,
   currentPrice: number,
   asOf: string,
-): Promise<{ calls: BrokerCall[]; quarterlyEstimate: YahooQuarterlyEstimate | null }> {
+): Promise<{
+  calls: BrokerCall[];
+  quarterlyEstimate: YahooQuarterlyEstimate | null;
+  yahooBeta?: number | undefined;
+}> {
   for (const sym of [`${ticker}.NS`, `${ticker}.BO`]) {
     try {
       const res = await fetch(
-        `https://query2.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(sym)}?modules=financialData,recommendationTrend,earningsTrend,calendarEvents`,
+        `https://query2.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(sym)}?modules=financialData,recommendationTrend,earningsTrend,calendarEvents,defaultKeyStatistics`,
         { headers: YAHOO_HEADERS, signal: AbortSignal.timeout(4500) },
       );
       if (!res.ok) continue;
       const json = await res.json();
       const result = json?.quoteSummary?.result?.[0];
       const fd = result?.financialData;
+      const keyStats = result?.defaultKeyStatistics;
+      const yahooBeta =
+        typeof keyStats?.beta?.raw === "number" && Number.isFinite(keyStats.beta.raw)
+          ? Number(keyStats.beta.raw.toFixed(2))
+          : undefined;
       const trend = result?.recommendationTrend?.trend?.[0];
       const eTrends: Array<Record<string, unknown>> = result?.earningsTrend?.trend ?? [];
       const currentQ = eTrends.find((t) => t["period"] === "0q") ?? eTrends[0];
@@ -3172,14 +3314,14 @@ async function fetchYahooAnalystAndEarnings(
         }
       }
 
-      if (calls.length > 0 || quarterlyEstimate) {
-        return { calls, quarterlyEstimate };
+      if (calls.length > 0 || quarterlyEstimate || yahooBeta !== undefined) {
+        return { calls, quarterlyEstimate, yahooBeta };
       }
     } catch {
       // Try next exchange suffix
     }
   }
-  return { calls: [], quarterlyEstimate: null };
+  return { calls: [], quarterlyEstimate: null, yahooBeta: undefined };
 }
 
 /**
@@ -4346,6 +4488,24 @@ export const fetchLiveStockBundleFn = createServerFn({ method: "POST" })
             const checkedAt = String(row.checked_at);
             const cachedStatements = unpacked.statements!;
             const src = unpacked.sources;
+            const cachedPeerItems =
+              peerRows.length >= 3
+                ? [finalizePeerRow(toPeerRow(stock)), ...peerRows]
+                : [
+                    finalizePeerRow(toPeerRow(stock)),
+                    ...peerRows,
+                    ...fallback.peers.items.filter(
+                      (fp) => fp.ticker !== resolved && !peerRows.some((pr) => pr.ticker === fp.ticker),
+                    ),
+                  ];
+            const niftyHistoryCached = await fetchNifty50History();
+            const cachedValuation = computeIntrinsicValuation({
+              stock,
+              statements: cachedStatements,
+              peers: cachedPeerItems,
+              newsItems: companyNews.length ? companyNews : fallback.news.items,
+              niftyHistory: niftyHistoryCached,
+            });
 
             return {
               stock,
@@ -4364,6 +4524,8 @@ export const fetchLiveStockBundleFn = createServerFn({ method: "POST" })
                 items: cachedStatements,
               },
               institutionalOwnership: unpacked.institutionalOwnership,
+              valuation: cachedValuation,
+              niftyHistory: niftyHistoryCached.length ? niftyHistoryCached.slice(-520) : undefined,
               peers: {
                 source:
                   peerRows.length >= 3
@@ -4375,16 +4537,7 @@ export const fetchLiveStockBundleFn = createServerFn({ method: "POST" })
                 checkedAt,
                 syncStatus: "updated",
                 peerTier: peerRows.length >= 3 ? "sub-industry" : fallback.peers.peerTier,
-                items:
-                  peerRows.length >= 3
-                    ? [finalizePeerRow(toPeerRow(stock)), ...peerRows]
-                    : [
-                        finalizePeerRow(toPeerRow(stock)),
-                        ...peerRows,
-                        ...fallback.peers.items.filter(
-                          (fp) => fp.ticker !== resolved && !peerRows.some((pr) => pr.ticker === fp.ticker),
-                        ),
-                      ],
+                items: cachedPeerItems,
               },
               news: {
                 source: src?.news ? `${src.news} · Cached` : "Google News India RSS (Cached)",
@@ -4416,10 +4569,11 @@ export const fetchLiveStockBundleFn = createServerFn({ method: "POST" })
       }
     }
 
-    // 2. Parallel Live Upstream Waterfall (Yahoo Finance + Screener.in Full Financials & Peers + Live Broker/Credit Calls + News)
+    // 2. Parallel Live Upstream Waterfall (Yahoo Finance + Nifty 50 1h Cache + Screener.in Full Financials & Peers + News)
     const fallback = buildFallbackBundle(resolved);
-    const [liveQuote, screenerData, liveNews, liveMacro] = await Promise.all([
+    const [liveQuote, niftyHistory, screenerData, liveNews, liveMacro] = await Promise.all([
       fetchYahooLive(resolved),
+      fetchNifty50History(),
       fetchScreenerCompanyData(resolved, 5500, { includeDocuments: true }),
       fetchGoogleNewsRss(fallback.stock.name || resolved, resolved),
       fetchSectorMacroRss(fallback.stock.industry ?? fallback.stock.sector, resolved),
@@ -4579,34 +4733,50 @@ export const fetchLiveStockBundleFn = createServerFn({ method: "POST" })
 
     const fallbackStmts = buildFallbackStatements(liveStock);
     const liveStmtsRaw = screenerData?.statements;
-    const mergedStatements: FinancialStatements = liveStmtsRaw
-      ? {
-          quarterly: liveStmtsRaw.quarterly.periods.length >= 2 ? liveStmtsRaw.quarterly : fallbackStmts.quarterly,
-          profitLoss: liveStmtsRaw.profitLoss.periods.length >= 2 ? liveStmtsRaw.profitLoss : fallbackStmts.profitLoss,
-          balanceSheet:
-            liveStmtsRaw.balanceSheet.periods.length >= 2 ? liveStmtsRaw.balanceSheet : fallbackStmts.balanceSheet,
-          cashFlow: liveStmtsRaw.cashFlow.periods.length >= 2 ? liveStmtsRaw.cashFlow : fallbackStmts.cashFlow,
-          investorRelationsUrl: liveStmtsRaw.investorRelationsUrl,
-          companyWebsiteUrl: liveStmtsRaw.companyWebsiteUrl,
-          bseFilingsUrl: liveStmtsRaw.bseFilingsUrl,
-          upcomingExpectation: buildUpcomingQuarterExpectation(
-            liveStmtsRaw.quarterly.periods.length >= 2 ? liveStmtsRaw.quarterly : fallbackStmts.quarterly,
-            liveStock,
-            yahooAnalysis.quarterlyEstimate,
-          ),
-          isLive: true,
-        }
-      : {
-          ...fallbackStmts,
-          upcomingExpectation: buildUpcomingQuarterExpectation(
-            fallbackStmts.quarterly,
-            liveStock,
-            yahooAnalysis.quarterlyEstimate,
-          ),
-        };
+    // Strict Same-Basis Rule (SKILL.md Step 0): never mix Consolidated live Balance Sheet debt
+    // with fallback/estimated Cash Flow — only use live statements when all 3 core valuation tables
+    // (P&L, Balance Sheet, Cash Flow) come from the exact same live Screener reporting basis.
+    const liveCoreComplete =
+      Boolean(liveStmtsRaw) &&
+      (liveStmtsRaw?.profitLoss.periods.length ?? 0) >= 2 &&
+      (liveStmtsRaw?.balanceSheet.periods.length ?? 0) >= 2 &&
+      (liveStmtsRaw?.cashFlow.periods.length ?? 0) >= 2;
 
+    const mergedStatements: FinancialStatements =
+      liveStmtsRaw && liveCoreComplete
+        ? {
+            quarterly: liveStmtsRaw.quarterly.periods.length >= 2 ? liveStmtsRaw.quarterly : fallbackStmts.quarterly,
+            profitLoss: liveStmtsRaw.profitLoss,
+            balanceSheet: liveStmtsRaw.balanceSheet,
+            cashFlow: liveStmtsRaw.cashFlow,
+            reportingBasis: liveStmtsRaw.reportingBasis ?? screenerData?.reportingBasis,
+            investorRelationsUrl: liveStmtsRaw.investorRelationsUrl,
+            companyWebsiteUrl: liveStmtsRaw.companyWebsiteUrl,
+            bseFilingsUrl: liveStmtsRaw.bseFilingsUrl,
+            upcomingExpectation: buildUpcomingQuarterExpectation(
+              liveStmtsRaw.quarterly.periods.length >= 2 ? liveStmtsRaw.quarterly : fallbackStmts.quarterly,
+              liveStock,
+              yahooAnalysis.quarterlyEstimate,
+            ),
+            isLive: true,
+          }
+        : {
+            ...fallbackStmts,
+            upcomingExpectation: buildUpcomingQuarterExpectation(
+              fallbackStmts.quarterly,
+              liveStock,
+              yahooAnalysis.quarterlyEstimate,
+            ),
+          };
+
+    const basisTag =
+      mergedStatements.reportingBasis === "consolidated"
+        ? "Consolidated "
+        : mergedStatements.reportingBasis === "standalone"
+          ? "Standalone "
+          : "";
     const statementsSource = mergedStatements.isLive
-      ? "Screener.in Financial Statements"
+      ? `Screener.in ${basisTag}Financial Statements`
       : "Estimated from key financials";
 
     // 3. Persist complete bundle into Supabase 10-stock FIFO cache (no user_id column in current schema)
@@ -4732,6 +4902,16 @@ export const fetchLiveStockBundleFn = createServerFn({ method: "POST" })
       }
     }
 
+    const yahooBeta = yahooAnalysis.yahooBeta ?? liveQuote?.beta;
+    const liveValuation = computeIntrinsicValuation({
+      stock: liveStock,
+      statements: mergedStatements,
+      peers: peerItems,
+      newsItems,
+      niftyHistory,
+      yahooBeta,
+    });
+
     return {
       stock: liveStock,
       asOf: dataAsOf,
@@ -4749,6 +4929,9 @@ export const fetchLiveStockBundleFn = createServerFn({ method: "POST" })
         items: mergedStatements,
       },
       institutionalOwnership: liveOwnership,
+      valuation: liveValuation,
+      niftyHistory: niftyHistory.length ? niftyHistory.slice(-520) : undefined,
+      yahooBeta,
       peers: {
         source: peerSource,
         asOf: dataAsOf,

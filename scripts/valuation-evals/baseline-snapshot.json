@@ -1,0 +1,90 @@
+{
+  "RELIANCE": {
+    "dcfFv": 1304.79,
+    "slug": "ib-ind-oil-gas-energy"
+  },
+  "TCS": {
+    "dcfFv": 2503.56,
+    "slug": "ib-ind-it-services"
+  },
+  "ETERNAL": {
+    "dcfFv": 59.37,
+    "slug": "ib-ind-consumer-internet"
+  },
+  "HDFCBANK": {
+    "dcfFv": 1483.27,
+    "slug": "ib-ind-banking"
+  },
+  "BAJFINANCE": {
+    "dcfFv": 4738.13,
+    "slug": "ib-ind-nbfc-fintech"
+  },
+  "SBILIFE": {
+    "dcfFv": 416.72,
+    "slug": "ib-ind-insurance"
+  },
+  "EICHERMOT": {
+    "dcfFv": 2606.11,
+    "slug": "ib-ind-automobiles"
+  },
+  "HAL": {
+    "dcfFv": 2384.17,
+    "slug": "ib-ind-capital-goods-defense"
+  },
+  "LT": {
+    "dcfFv": 2912.44,
+    "slug": "ib-ind-infra-epc"
+  },
+  "DLF": {
+    "dcfFv": 325.99,
+    "slug": "ib-ind-real-estate"
+  },
+  "ITC": {
+    "dcfFv": 289.52,
+    "slug": "ib-ind-fmcg-staples"
+  },
+  "TITAN": {
+    "dcfFv": 1042.4,
+    "slug": "ib-ind-consumer-discretionary"
+  },
+  "SUNPHARMA": {
+    "dcfFv": 1030.91,
+    "slug": "ib-ind-pharma-healthcare"
+  },
+  "PIDILITIND": {
+    "dcfFv": 901.9,
+    "slug": "ib-ind-chemicals-agri"
+  },
+  "HINDZINC": {
+    "dcfFv": 427.16,
+    "slug": "ib-ind-metals-mining"
+  },
+  "NTPC": {
+    "dcfFv": 663.14,
+    "slug": "ib-ind-power-utilities"
+  },
+  "BHARTIARTL": {
+    "dcfFv": 1746.76,
+    "slug": "ib-ind-telecom-media"
+  },
+  "ULTRACEMCO": {
+    "dcfFv": 5679.03,
+    "slug": "ib-ind-cement-building"
+  },
+  "INDIGO": {
+    "dcfFv": 7014.41,
+    "slug": "ib-ind-logistics-aviation"
+  },
+  "KPRMILL": {
+    "dcfFv": 511.34,
+    "slug": "ib-ind-textiles-paper"
+  },
+  "BAJAJFINSV": {
+    "dcfFv": 925.65,
+    "slug": "ib-ind-diversified-conglomerates"
+  },
+  "PAYTM": {
+    "dcfFv": 259.24,
+    "slug": "ib-ind-microcap-turnaround"
+  }
+}
