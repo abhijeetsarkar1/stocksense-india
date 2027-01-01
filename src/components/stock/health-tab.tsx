@@ -78,7 +78,7 @@ const METRIC_PILLARS: { id: string; title: string; subtitle: string; keys: Metri
 
 function CheckList({ title, score, max, checks }: { title: string; score: number; max: number; checks: RuleCheck[] }) {
   return (
-    <div className="rounded-xl border border-border bg-panel/50 p-4">
+    <div data-studio-bento-inner="" className="rounded-xl border border-border bg-panel/50 p-4">
       <div className="flex items-baseline justify-between gap-2">
         <h4 className="font-display text-sm font-semibold text-foreground">{title}</h4>
         <span className="font-display text-sm font-bold text-foreground tabular-nums">
@@ -105,7 +105,11 @@ function CheckList({ title, score, max, checks }: { title: string; score: number
 function PointList({ title, items, tone, empty }: { title: string; items: string[]; tone: "good" | "bad"; empty: string }) {
   const Icon = tone === "good" ? ThumbsUp : ThumbsDown;
   return (
-    <div className="surface-elevated rounded-xl border border-border bg-card p-5" data-testid={tone === "good" ? "pros" : "cons"}>
+    <div
+      data-studio-bento=""
+      className="surface-elevated rounded-xl border border-border bg-card p-5"
+      data-testid={tone === "good" ? "pros" : "cons"}
+    >
       <h3 className={cn("flex items-center gap-2 font-display text-sm font-semibold", tone === "good" ? "text-positive" : "text-negative")}>
         <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
         {title}
@@ -163,8 +167,8 @@ export function HealthTab({ bundle, persona = "balanced" }: { bundle: StockBundl
   }
 
   return (
-    <div className="space-y-10">
-      <section>
+    <div data-studio-sections="" className="flex flex-col gap-10">
+      <section data-studio-reveal="">
         <SectionHeader
           title="Key metrics"
           description={`Graded for a ${cfg.label} outlook. Hover or tap any card for its full name, formula, and plain-English guide.`}
@@ -262,7 +266,7 @@ export function HealthTab({ bundle, persona = "balanced" }: { bundle: StockBundl
         />
       ) : null}
 
-      <section>
+      <section data-studio-reveal="">
         <SectionHeader
           title="Pros and cons"
           description={`Built from the ratio cards and financial statements above under ${cfg.shortLabel} rules: up to ${MAX_POINTS} signals per side.`}
@@ -275,14 +279,14 @@ export function HealthTab({ bundle, persona = "balanced" }: { bundle: StockBundl
         </div>
       </section>
 
-      <section>
+      <section data-studio-reveal="">
         <SectionHeader
           title="Verdict"
           description="Calculated deterministically from the scoring rules shown below."
           meta={fundamentals}
           hideBadge
         />
-        <div className="surface-elevated rounded-2xl border border-border bg-card p-5 sm:p-6">
+        <div data-studio-bento="" className="surface-elevated rounded-2xl border border-border bg-card p-5 sm:p-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <span
               data-testid="verdict"
@@ -290,7 +294,9 @@ export function HealthTab({ bundle, persona = "balanced" }: { bundle: StockBundl
             >
               {verdict.label}
             </span>
-            <p className="max-w-prose text-sm text-muted-foreground">{verdict.reason}</p>
+            <p data-studio-prose="" className="max-w-prose text-sm text-muted-foreground">
+              {verdict.reason}
+            </p>
           </div>
 
           <div className="mt-5 grid gap-4 md:grid-cols-2">

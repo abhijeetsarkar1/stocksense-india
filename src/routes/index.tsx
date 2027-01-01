@@ -14,6 +14,8 @@ import { PageShell } from "@/components/stock/page-shell";
 import { PeersTab, type SortDir } from "@/components/stock/peers-tab";
 import { StockSearch } from "@/components/stock/stock-search";
 import { StockSummary } from "@/components/stock/stock-summary";
+import { StudioInsightCarousel } from "@/components/stock/studio-insight-carousel";
+import { useExperience } from "@/hooks/use-experience";
 import { useSavedStocks } from "@/hooks/use-saved-stocks";
 import { DEFAULT_TICKER, getStockBundle, listStocks, resolveTicker, type Ticker } from "@/lib/stock-data";
 import { cn } from "@/lib/utils";
@@ -136,6 +138,7 @@ function Index() {
   const [persona, setPersona] = useState<InvestorPersona>("balanced");
   const [refreshing, setRefreshing] = useState(false);
   const { user, loading: authLoading, mode } = useAuth();
+  const { isStudio } = useExperience();
 
   const handleRefresh = async () => {
     if (refreshing) return;
@@ -259,7 +262,7 @@ function Index() {
   if (mode === "trading") return <TradingComingSoonScreen />;
 
   return (
-    <PageShell onPersonaChange={handlePersonaChange} persona={persona} activeTicker={stock.ticker}>
+    <PageShell onPersonaChange={handlePersonaChange} persona={persona}>
       <StockSearch onSelect={openStock} />
 
       <div className="mt-3 flex flex-wrap items-center gap-2 text-sm" data-testid="watchlist">
@@ -293,18 +296,43 @@ function Index() {
         refreshing={refreshing}
       />
 
-      <Tabs value={activeTab} onValueChange={handleTabChange} className="mt-6">
-        <TabsList className="grid h-auto w-full grid-cols-3 sm:inline-flex sm:w-auto">
-          {TABS.map((t) => (
-            <TabsTrigger key={t.value} value={t.value} className="px-2 py-2 text-xs sm:px-4 sm:text-sm">
-              {t.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-        <TabsContent value="health" className="mt-6">
+      {isStudio ? <StudioInsightCarousel bundle={bundle} persona={persona} /> : null}
+
+      <Tabs value={activeTab} onValueChange={handleTabChange} className={cn("mt-6", isStudio && "mt-16 sm:mt-20")}>
+        <div data-studio-subnav="" className={cn(isStudio && "flex items-center justify-between gap-3")}>
+          <TabsList
+            className={cn(
+              "grid h-auto w-full grid-cols-3 sm:inline-flex sm:w-auto",
+              isStudio && "rounded-full border border-border bg-panel/85 p-1",
+            )}
+          >
+            {TABS.map((t) => (
+              <TabsTrigger
+                key={t.value}
+                value={t.value}
+                className={cn(
+                  "px-2 py-2 text-xs sm:px-4 sm:text-sm",
+                  isStudio && "rounded-full px-4 py-1.5 font-semibold",
+                )}
+              >
+                {t.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          {isStudio ? (
+            <span className="hidden items-center gap-2 text-xs font-medium text-muted-foreground sm:inline-flex">
+              <span translate="no" className="font-mono font-semibold text-foreground">
+                {stock.ticker}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{stock.name}</span>
+            </span>
+          ) : null}
+        </div>
+        <TabsContent value="health" className={cn("mt-6", isStudio && "mt-10 sm:mt-14")}>
           <HealthTab bundle={bundle} persona={persona} />
         </TabsContent>
-        <TabsContent value="peers" className="mt-6">
+        <TabsContent value="peers" className={cn("mt-6", isStudio && "mt-10 sm:mt-14")}>
           <PeersTab
             bundle={bundle}
             sortKey={sortKey}
@@ -313,7 +341,7 @@ function Index() {
             onSelectStock={openStock}
           />
         </TabsContent>
-        <TabsContent value="news" className="mt-6">
+        <TabsContent value="news" className={cn("mt-6", isStudio && "mt-10 sm:mt-14")}>
           <NewsTab bundle={bundle} />
         </TabsContent>
       </Tabs>

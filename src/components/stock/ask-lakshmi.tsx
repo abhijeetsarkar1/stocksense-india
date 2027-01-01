@@ -761,13 +761,6 @@ export function AskLakshmi({
     [stockContext, language, scopeMode],
   );
 
-  // Listen for desktop header launcher ("stocksense:open-lakshmi")
-  useEffect(() => {
-    const onOpen = () => setOpen(true);
-    window.addEventListener("stocksense:open-lakshmi", onOpen);
-    return () => window.removeEventListener("stocksense:open-lakshmi", onOpen);
-  }, []);
-
   // Close drawer on Escape key
   useEffect(() => {
     if (!open) return;
@@ -1166,18 +1159,18 @@ export function AskLakshmi({
 
   return (
     <>
-      {/* Floating Trigger Button (mobile only on live screen; desktop opens from sticky header to avoid occluding data) */}
+      {/* Floating Bottom-Right Chatbot Trigger Button */}
       <button
         type="button"
         data-testid="ask-lakshmi-trigger"
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
         aria-expanded={open}
-        className="fixed bottom-4 right-4 z-40 inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full border border-primary/30 bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground shadow-sm transition-[transform,background-color] duration-150 hover:scale-[1.02] hover:bg-primary/92 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:hidden"
+        className="fixed bottom-5 right-5 z-40 inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full border border-primary/30 bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground shadow-md transition-[transform,background-color] duration-150 hover:scale-[1.02] hover:bg-primary/92 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:bottom-6 sm:right-6 sm:text-sm"
       >
         <Sparkles className="size-4" strokeWidth={1.75} aria-hidden="true" />
         <span>Ask Lakshmi</span>
-        <span translate="no" className="rounded-full bg-primary-foreground/20 px-2 py-0.5 font-mono text-[11px]">
+        <span translate="no" className="hidden rounded-full bg-primary-foreground/20 px-2 py-0.5 font-mono text-[11px] sm:inline">
           {stockContext.ticker}
         </span>
       </button>
@@ -1290,15 +1283,12 @@ export function AskLakshmi({
                     "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold",
                     scopeMode === "stock-only"
                       ? "border-primary/30 bg-primary/10 text-primary"
-                      : "border-positive/30 bg-positive-soft text-positive",
+                      : "border-primary/30 bg-secondary text-secondary-foreground",
                   )}
                 >
                   <span
-                    className={cn(
-                      "size-1.5 rounded-full",
-                      scopeMode === "stock-only" ? "bg-primary" : "bg-positive",
-                    )}
-                    aria-hidden
+                    className="size-1.5 rounded-full bg-primary"
+                    aria-hidden="true"
                   />
                   <span className="truncate">
                     {scopeMode === "stock-only"
@@ -1412,8 +1402,8 @@ export function AskLakshmi({
           </div>
 
           {/* Wealth Guide & SEBI Strip */}
-          <div className="flex items-center gap-1.5 border-b bg-muted/35 px-4 py-1.5 text-[11px] text-muted-foreground">
-            <ShieldCheck className="size-3.5 shrink-0 text-positive" aria-hidden />
+          <div className="flex items-center gap-1.5 border-b border-border bg-panel/55 px-4 py-1.5 text-[11px] text-muted-foreground">
+            <ShieldCheck className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
             <span className="truncate">{langConfig.ui.sebiBadge}</span>
           </div>
 
@@ -1472,12 +1462,12 @@ export function AskLakshmi({
                     disabled={sending}
                     onClick={() => void handleSend(chip.question)}
                     className={cn(
-                      "rounded-full border px-3 py-1.5 text-left text-xs font-medium transition-colors hover:bg-accent disabled:opacity-50",
+                      "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-left text-xs font-medium transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring disabled:opacity-50",
                       chip.tone === "bad"
-                        ? "border-negative/30 bg-negative-soft/60 text-foreground"
+                        ? "border-negative/30 bg-negative-soft/50 text-foreground hover:bg-negative-soft"
                         : chip.tone === "good"
-                          ? "border-positive/30 bg-positive-soft/60 text-foreground"
-                          : "bg-card text-foreground",
+                          ? "border-primary/25 bg-secondary/70 text-foreground hover:border-primary/45 hover:bg-accent"
+                          : "border-border bg-card text-foreground hover:border-primary/35 hover:bg-accent/60",
                     )}
                   >
                     {chip.question}

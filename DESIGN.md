@@ -38,3 +38,23 @@
    - Zero-blue-light roasted espresso canvas (`#120F0D`), dark walnut cards (`#1B1613`), warm parchment ink (`#F3ECE2`), burnished champagne gold accent (`#DDA64B`), warm mint-emerald (`#4ADE9F`), vermilion-coral (`#F26D63`).
 6. **Nordic Slate** (`nordic-slate`, `color-scheme: dark`)
    - Halation-free fjord-slate canvas (`#141923`), arctic slate cards (`#1C2331`), ice-white ink (`#E9EFF7`), glacier cobalt accent (`#6BA1FF`), seafoam emerald (`#3DD5A3`), frost coral-red (`#F47272`).
+
+---
+
+## Studio Experience — Apple iPad Pro Binary Color System
+
+When `data-experience="studio"` is active, the 6 Classic themes are hidden and replaced by two dedicated Studio appearances persisted via `stocksense-studio-theme` (defaulting to `dark`):
+
+| Token | Studio Dark (Pitch Black) | Studio Light (Pure White) |
+| :--- | :--- | :--- |
+| `--bg-canvas` | `#000000` | `#FFFFFF` |
+| `--bg-card` | `#1D1D1F` | `#F5F5F7` |
+| `--bg-elevated` | `#2C2C2E` | `#FFFFFF` |
+| `--text-primary` | `#F5F5F7` | `#1D1D1F` |
+| `--text-secondary` | `#86868B` | `#6E6E73` |
+| `--border-subtle` | `rgba(255, 255, 255, 0.12)` | `#D2D2D7` |
+| `--accent-primary` | `#2997FF` | `#0071E3` |
+| `--metric-positive` | `#30D158` | `#248A3D` |
+| `--metric-negative` | `#FF453A` | `#D70015` |
+| Frosted Header | `rgba(0, 0, 0, 0.78)` + `blur(20px) saturate(180%)` | `rgba(255, 255, 255, 0.78)` + `blur(20px) saturate(180%)` |
+

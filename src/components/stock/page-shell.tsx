@@ -8,6 +8,7 @@ import {
   Cpu,
   Database,
   Globe,
+  Layers,
   LogOut,
   Palette,
   ShieldCheck,
@@ -26,6 +27,7 @@ import { PERSONAS, type InvestorPersona } from "@/lib/analysis";
 import { PLANNED_INDIAN_LANGUAGES } from "@/lib/lakshmi-languages";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
+import { useExperience, type ExperienceMode, type StudioThemeMode } from "@/hooks/use-experience";
 
 export type StockSenseThemeId =
   | "lavender-blush"
@@ -95,6 +97,29 @@ export const STOCKSENSE_THEMES: readonly ThemeOption[] = [
   },
 ];
 
+const STUDIO_THEMES: readonly {
+  id: StudioThemeMode;
+  name: string;
+  vibe: string;
+  swatches: readonly [string, string, string];
+  themeColor: string;
+}[] = [
+  {
+    id: "dark",
+    name: "Studio Dark",
+    vibe: "Pitch Black",
+    swatches: ["#000000", "#1D1D1F", "#2997FF"],
+    themeColor: "#000000",
+  },
+  {
+    id: "light",
+    name: "Studio Light",
+    vibe: "Pure White",
+    swatches: ["#FFFFFF", "#F5F5F7", "#0071E3"],
+    themeColor: "#FFFFFF",
+  },
+];
+
 const DEFAULT_THEME: StockSenseThemeId = "paper-ledger";
 
 function resolveThemeId(raw: string | null): StockSenseThemeId {
@@ -104,11 +129,16 @@ function resolveThemeId(raw: string | null): StockSenseThemeId {
   return match ? match.id : DEFAULT_THEME;
 }
 
-function applyThemeToDocument(themeId: StockSenseThemeId) {
-  const def = STOCKSENSE_THEMES.find((t) => t.id === themeId) ?? STOCKSENSE_THEMES[1]!;
+function applyAppearanceToDocument(
+  themeId: StockSenseThemeId,
+  experience: ExperienceMode,
+  studioTheme: StudioThemeMode,
+) {
+  const classicDef = STOCKSENSE_THEMES.find((t) => t.id === themeId) ?? STOCKSENSE_THEMES[1]!;
+  const studioDef = STUDIO_THEMES.find((t) => t.id === studioTheme) ?? STUDIO_THEMES[0]!;
   const root = document.documentElement;
-  root.setAttribute("data-theme", def.id);
-  root.classList.toggle("dark", def.scheme === "dark");
+  root.setAttribute("data-theme", classicDef.id);
+  root.classList.toggle("dark", experience === "studio" ? studioTheme === "dark" : classicDef.scheme === "dark");
 
   let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (!meta) {
@@ -116,7 +146,7 @@ function applyThemeToDocument(themeId: StockSenseThemeId) {
     meta.name = "theme-color";
     document.head.appendChild(meta);
   }
-  meta.content = def.themeColor;
+  meta.content = experience === "studio" ? studioDef.themeColor : classicDef.themeColor;
 }
 
 function Logo() {
@@ -146,32 +176,41 @@ export function PageShell({
   children,
   persona = "balanced",
   onPersonaChange,
-  activeTicker,
 }: {
   children: ReactNode;
   persona?: InvestorPersona;
   onPersonaChange?: (next: InvestorPersona) => void;
-  activeTicker?: string;
 }) {
   const [theme, setTheme] = useState<StockSenseThemeId>(DEFAULT_THEME);
   const [devNotesOpen, setDevNotesOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const { setMode, signOut } = useAuth();
+  const { experience, isStudio, studioTheme, setExperience, setStudioTheme } = useExperience();
 
   useEffect(() => {
     try {
       const saved = window.localStorage?.getItem?.("stocksense-theme") ?? null;
       const resolved = resolveThemeId(saved);
       setTheme(resolved);
-      applyThemeToDocument(resolved);
     } catch {
       // Storage may be unavailable in restricted/private contexts
     }
   }, []);
 
+  useEffect(() => {
+    applyAppearanceToDocument(theme, experience, studioTheme);
+  }, [theme, experience, studioTheme]);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 4);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
   const selectTheme = (next: StockSenseThemeId) => {
     setTheme(next);
-    applyThemeToDocument(next);
     const chosen = STOCKSENSE_THEMES.find((t) => t.id === next);
     if (chosen) setAnnouncement(`Theme switched to ${chosen.name}.`);
     try {
@@ -181,16 +220,30 @@ export function PageShell({
     }
   };
 
+  const selectStudioTheme = (next: StudioThemeMode) => {
+    setStudioTheme(next);
+    const chosen = STUDIO_THEMES.find((t) => t.id === next);
+    if (chosen) setAnnouncement(`Studio appearance set to ${chosen.name} (${chosen.vibe}).`);
+  };
+
   const handlePersonaSelect = (next: InvestorPersona) => {
     onPersonaChange?.(next);
     setAnnouncement(`Investor outlook set to ${PERSONAS[next].label}.`);
   };
 
-  const openAskLakshmi = () => {
-    window.dispatchEvent(new CustomEvent("stocksense:open-lakshmi"));
+  const handleExperienceSelect = (next: ExperienceMode) => {
+    setExperience(next);
+    setAnnouncement(
+      next === "studio"
+        ? "Switched to Studio flagship experience."
+        : "Switched to Classic research experience.",
+    );
   };
 
   const activeTheme = STOCKSENSE_THEMES.find((t) => t.id === theme) ?? STOCKSENSE_THEMES[1]!;
+  const activeStudioTheme = STUDIO_THEMES.find((t) => t.id === studioTheme) ?? STUDIO_THEMES[0]!;
+  const activeTriggerSwatches = isStudio ? activeStudioTheme.swatches : activeTheme.swatches;
+  const activeTriggerLabel = isStudio ? activeStudioTheme.name : activeTheme.name;
   const daylightThemes = STOCKSENSE_THEMES.filter((t) => t.scheme === "light");
   const afterHoursThemes = STOCKSENSE_THEMES.filter((t) => t.scheme === "dark");
 
@@ -200,9 +253,13 @@ export function PageShell({
         {announcement}
       </div>
 
-      <header className="sticky top-0 z-30 border-b border-border bg-card/94 backdrop-blur-md">
-        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 sm:py-3">
-          <div className="flex min-w-0 items-center gap-2.5">
+      <header
+        data-studio-header=""
+        data-scrolled={scrolled ? "true" : "false"}
+        className="sticky top-0 z-30 border-b border-border bg-card/94 backdrop-blur-md"
+      >
+        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 sm:py-3 lg:flex-nowrap">
+          <div className="flex min-w-0 shrink-0 items-center gap-2.5">
             <Logo />
             <div className="min-w-0">
               <p translate="no" className="truncate font-display text-base font-bold tracking-tight text-foreground">
@@ -212,13 +269,13 @@ export function PageShell({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap">
             {onPersonaChange ? (
               <div
                 role="radiogroup"
                 aria-label="Investor risk outlook"
                 title={PERSONAS[persona].summary}
-                className="inline-flex items-center rounded-full border border-border bg-panel p-0.5 text-xs"
+                className="inline-flex shrink-0 items-center rounded-full border border-border bg-panel p-0.5 text-xs"
               >
                 {SLIDER_STOPS.map((stop) => {
                   const active = persona === stop.id;
@@ -245,38 +302,59 @@ export function PageShell({
               </div>
             ) : null}
 
-            {/* Docked Ask Lakshmi launcher on desktop so data & charts are never occluded */}
-            {activeTicker ? (
+            {/* Top-Level Experience Switch (Classic vs. Studio) */}
+            <div
+              role="radiogroup"
+              aria-label="Interface experience"
+              data-testid="experience-switch"
+              className="inline-flex shrink-0 items-center rounded-full border border-border bg-panel p-0.5 text-xs"
+            >
               <button
                 type="button"
-                data-testid="header-ask-lakshmi-trigger"
-                onClick={openAskLakshmi}
-                aria-haspopup="dialog"
-                className="hidden h-8 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors duration-150 hover:bg-primary/90 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:inline-flex"
+                role="radio"
+                aria-checked={experience === "classic"}
+                data-testid="experience-classic"
+                onClick={() => handleExperienceSelect("classic")}
+                className={cn(
+                  "inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 font-semibold transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:min-h-7",
+                  experience === "classic"
+                    ? "bg-card text-foreground shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
               >
-                <Sparkles className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                <span>Ask Lakshmi</span>
-                <span
-                  translate="no"
-                  className="rounded-full bg-primary-foreground/18 px-1.5 py-0.5 font-mono text-[10px] font-semibold"
-                >
-                  {activeTicker}
-                </span>
+                <Layers className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                <span>Classic</span>
               </button>
-            ) : null}
+              <button
+                type="button"
+                role="radio"
+                aria-checked={experience === "studio"}
+                data-testid="experience-studio"
+                onClick={() => handleExperienceSelect("studio")}
+                className={cn(
+                  "inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 font-semibold transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:min-h-7",
+                  experience === "studio"
+                    ? "bg-primary text-primary-foreground shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <Sparkles className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                <span>Studio</span>
+              </button>
+            </div>
 
-            {/* Single-Dropdown 6-Theme Switcher */}
+            {/* Context-Aware Theme Switcher (6 Classic themes vs 2 Apple Studio themes) */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
                   data-testid="theme-dropdown-trigger"
-                  aria-label={`Color theme: ${activeTheme.name}`}
-                  className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-full border border-border bg-card px-2.5 text-xs font-medium text-foreground transition-colors duration-150 hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:min-h-8"
+                  aria-label={`Color theme: ${activeTriggerLabel}`}
+                  className="inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-2 rounded-full border border-border bg-card px-2.5 text-xs font-medium text-foreground transition-colors duration-150 hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:min-h-8"
                 >
                   <Palette className="size-4 text-primary sm:hidden" strokeWidth={1.75} aria-hidden="true" />
                   <span className="inline-flex items-center -space-x-1" aria-hidden="true">
-                    {activeTheme.swatches.map((hex, i) => (
+                    {activeTriggerSwatches.map((hex, i) => (
                       <span
                         key={i}
                         className="size-2.5 rounded-full ring-1 ring-border"
@@ -284,84 +362,126 @@ export function PageShell({
                       />
                     ))}
                   </span>
-                  <span className="hidden lg:inline">{activeTheme.name}</span>
+                  <span className="hidden xl:inline">{activeTriggerLabel}</span>
                   <ChevronDown className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-60 rounded-xl border-border p-1.5">
-                <DropdownMenuLabel className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Daylight
-                </DropdownMenuLabel>
-                <DropdownMenuGroup>
-                  {daylightThemes.map((opt) => {
-                    const selected = opt.id === theme;
-                    return (
-                      <DropdownMenuItem
-                        key={opt.id}
-                        data-testid={`theme-option-${opt.id}`}
-                        onSelect={() => selectTheme(opt.id)}
-                        className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-2"
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <span className="inline-flex shrink-0 items-center -space-x-1" aria-hidden="true">
-                            {opt.swatches.map((hex, i) => (
-                              <span
-                                key={i}
-                                className="size-3 rounded-full ring-1 ring-border"
-                                style={{ backgroundColor: hex }}
-                              />
-                            ))}
-                          </span>
-                          <div className="min-w-0">
-                            <p className="truncate text-xs font-semibold text-foreground">{opt.name}</p>
-                            <p className="truncate text-[11px] text-muted-foreground">{opt.vibe}</p>
-                          </div>
-                        </div>
-                        {selected ? (
-                          <Check className="size-3.5 shrink-0 text-primary" strokeWidth={2} aria-hidden="true" />
-                        ) : null}
-                      </DropdownMenuItem>
-                    );
-                  })}
-                </DropdownMenuGroup>
+                {isStudio ? (
+                  <>
+                    <DropdownMenuLabel className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Studio Appearance
+                    </DropdownMenuLabel>
+                    <DropdownMenuGroup>
+                      {STUDIO_THEMES.map((opt) => {
+                        const selected = opt.id === studioTheme;
+                        return (
+                          <DropdownMenuItem
+                            key={opt.id}
+                            data-testid={`studio-theme-option-${opt.id}`}
+                            onSelect={() => selectStudioTheme(opt.id)}
+                            className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-2"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span className="inline-flex shrink-0 items-center -space-x-1" aria-hidden="true">
+                                {opt.swatches.map((hex, i) => (
+                                  <span
+                                    key={i}
+                                    className="size-3 rounded-full ring-1 ring-border"
+                                    style={{ backgroundColor: hex }}
+                                  />
+                                ))}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="truncate text-xs font-semibold text-foreground">{opt.name}</p>
+                                <p className="truncate text-[11px] text-muted-foreground">{opt.vibe}</p>
+                              </div>
+                            </div>
+                            {selected ? (
+                              <Check className="size-3.5 shrink-0 text-primary" strokeWidth={2} aria-hidden="true" />
+                            ) : null}
+                          </DropdownMenuItem>
+                        );
+                      })}
+                    </DropdownMenuGroup>
+                  </>
+                ) : (
+                  <>
+                    <DropdownMenuLabel className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Daylight
+                    </DropdownMenuLabel>
+                    <DropdownMenuGroup>
+                      {daylightThemes.map((opt) => {
+                        const selected = opt.id === theme;
+                        return (
+                          <DropdownMenuItem
+                            key={opt.id}
+                            data-testid={`theme-option-${opt.id}`}
+                            onSelect={() => selectTheme(opt.id)}
+                            className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-2"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span className="inline-flex shrink-0 items-center -space-x-1" aria-hidden="true">
+                                {opt.swatches.map((hex, i) => (
+                                  <span
+                                    key={i}
+                                    className="size-3 rounded-full ring-1 ring-border"
+                                    style={{ backgroundColor: hex }}
+                                  />
+                                ))}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="truncate text-xs font-semibold text-foreground">{opt.name}</p>
+                                <p className="truncate text-[11px] text-muted-foreground">{opt.vibe}</p>
+                              </div>
+                            </div>
+                            {selected ? (
+                              <Check className="size-3.5 shrink-0 text-primary" strokeWidth={2} aria-hidden="true" />
+                            ) : null}
+                          </DropdownMenuItem>
+                        );
+                      })}
+                    </DropdownMenuGroup>
 
-                <DropdownMenuSeparator className="my-1.5" />
+                    <DropdownMenuSeparator className="my-1.5" />
 
-                <DropdownMenuLabel className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  After-Hours
-                </DropdownMenuLabel>
-                <DropdownMenuGroup>
-                  {afterHoursThemes.map((opt) => {
-                    const selected = opt.id === theme;
-                    return (
-                      <DropdownMenuItem
-                        key={opt.id}
-                        data-testid={`theme-option-${opt.id}`}
-                        onSelect={() => selectTheme(opt.id)}
-                        className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-2"
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <span className="inline-flex shrink-0 items-center -space-x-1" aria-hidden="true">
-                            {opt.swatches.map((hex, i) => (
-                              <span
-                                key={i}
-                                className="size-3 rounded-full ring-1 ring-border"
-                                style={{ backgroundColor: hex }}
-                              />
-                            ))}
-                          </span>
-                          <div className="min-w-0">
-                            <p className="truncate text-xs font-semibold text-foreground">{opt.name}</p>
-                            <p className="truncate text-[11px] text-muted-foreground">{opt.vibe}</p>
-                          </div>
-                        </div>
-                        {selected ? (
-                          <Check className="size-3.5 shrink-0 text-primary" strokeWidth={2} aria-hidden="true" />
-                        ) : null}
-                      </DropdownMenuItem>
-                    );
-                  })}
-                </DropdownMenuGroup>
+                    <DropdownMenuLabel className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      After-Hours
+                    </DropdownMenuLabel>
+                    <DropdownMenuGroup>
+                      {afterHoursThemes.map((opt) => {
+                        const selected = opt.id === theme;
+                        return (
+                          <DropdownMenuItem
+                            key={opt.id}
+                            data-testid={`theme-option-${opt.id}`}
+                            onSelect={() => selectTheme(opt.id)}
+                            className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-2"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span className="inline-flex shrink-0 items-center -space-x-1" aria-hidden="true">
+                                {opt.swatches.map((hex, i) => (
+                                  <span
+                                    key={i}
+                                    className="size-3 rounded-full ring-1 ring-border"
+                                    style={{ backgroundColor: hex }}
+                                  />
+                                ))}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="truncate text-xs font-semibold text-foreground">{opt.name}</p>
+                                <p className="truncate text-[11px] text-muted-foreground">{opt.vibe}</p>
+                              </div>
+                            </div>
+                            {selected ? (
+                              <Check className="size-3.5 shrink-0 text-primary" strokeWidth={2} aria-hidden="true" />
+                            ) : null}
+                          </DropdownMenuItem>
+                        );
+                      })}
+                    </DropdownMenuGroup>
+                  </>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
 
@@ -370,10 +490,10 @@ export function PageShell({
               onClick={() => setMode(null)}
               title="Switch between Investing and Trading mode"
               aria-label="Switch Mode"
-              className="inline-flex min-h-10 min-w-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors duration-150 hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:min-h-8 sm:min-w-0"
+              className="inline-flex min-h-10 min-w-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors duration-150 hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:min-h-8 sm:min-w-0"
             >
               <ArrowLeftRight className="size-4 sm:size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              <span className="hidden md:inline">Switch Mode</span>
+              <span className="hidden xl:inline">Switch Mode</span>
             </button>
 
             <button
@@ -381,19 +501,25 @@ export function PageShell({
               onClick={() => void signOut()}
               title="Sign out"
               aria-label="Sign out"
-              className="inline-flex min-h-10 min-w-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:min-h-8 sm:min-w-0"
+              className="inline-flex min-h-10 min-w-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring sm:min-h-8 sm:min-w-0"
             >
               <LogOut className="size-4 sm:size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              <span className="hidden md:inline">Sign out</span>
+              <span className="hidden xl:inline">Sign out</span>
             </button>
           </div>
         </div>
       </header>
-      <main id="main-content" className="mx-auto w-full max-w-6xl flex-1 px-4 pb-20 pt-6 sm:pb-12">
+      <main
+        id="main-content"
+        className={cn(
+          "mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-6",
+          isStudio && "pt-10 sm:pb-28 sm:pt-12",
+        )}
+      >
         {children}
       </main>
-      <footer className="border-t border-border bg-card">
-        <div className="mx-auto w-full max-w-6xl px-4 py-6 pb-20 text-sm text-muted-foreground sm:pb-6">
+      <footer className={cn("border-t border-border bg-card", isStudio && "border-t-[0.5px]")}>
+        <div className="mx-auto w-full max-w-6xl px-4 py-8 pb-24 text-sm text-muted-foreground sm:pb-8">
           <div className="flex flex-col items-center justify-between gap-3 text-center sm:flex-row sm:text-left">
             <div>
               <p className="font-medium text-foreground">Educational tool. Not investment advice.</p>

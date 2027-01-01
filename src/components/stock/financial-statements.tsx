@@ -605,7 +605,7 @@ function StatementCard({
   const forecastStartIdx = isForecastActive ? (forecastControls?.forecastStartIndex ?? -1) : -1;
 
   return (
-    <div className="surface-elevated rounded-2xl border border-border bg-card p-4 sm:p-6">
+    <div data-studio-bento="" className="surface-elevated rounded-2xl border border-border bg-card p-4 sm:p-6">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-base font-bold tracking-tight text-foreground">{title}</h3>
@@ -885,7 +885,7 @@ export function FinancialStatementsSection({
 
   return (
     <TooltipProvider delayDuration={150}>
-      <section data-testid="financial-statements">
+      <section data-testid="financial-statements" data-studio-reveal="">
         <SectionHeader
           title="Financial statements"
           description="Quarterly earnings momentum, annual Profit & Loss, Balance Sheet, and Cash Flows."

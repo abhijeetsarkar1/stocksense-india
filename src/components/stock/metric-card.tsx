@@ -152,6 +152,7 @@ export function MetricCard({
           data-testid={`metric-${def.key}`}
           data-tone={assessment.overall}
           data-grade={assessment.grade}
+          data-studio-bento-inner=""
           aria-label={`${def.label} (${def.fullName}): ${def.format(point.value)}. Show explanation`}
           onPointerEnter={(e) => {
             if (e.pointerType === "mouse") {

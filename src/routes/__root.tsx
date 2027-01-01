@@ -13,6 +13,7 @@ import { useEffect, type ReactNode } from "react";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { AuthProvider } from "../hooks/use-auth";
+import { ExperienceProvider } from "../hooks/use-experience";
 
 function NotFoundComponent() {
   return (
@@ -111,11 +112,11 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   errorComponent: ErrorComponent,
 });
 
-const THEME_BOOT_SCRIPT = `(function(){try{var k="stocksense-theme",raw=window.localStorage.getItem(k),map={light:"paper-ledger",dark:"obsidian-mint"},valid={"lavender-blush":1,"paper-ledger":1,"matcha-mist":1,"obsidian-mint":1,"midnight-espresso":1,"nordic-slate":1},darks={"obsidian-mint":1,"midnight-espresso":1,"nordic-slate":1},id=map[raw]||raw;if(!valid[id])id="paper-ledger";var r=document.documentElement;r.dataset.theme=id;r.classList.toggle("dark",Boolean(darks[id]));}catch(e){}})();`;
+const THEME_BOOT_SCRIPT = `(function(){try{var k="stocksense-theme",raw=window.localStorage.getItem(k),map={light:"paper-ledger",dark:"obsidian-mint"},valid={"lavender-blush":1,"paper-ledger":1,"matcha-mist":1,"obsidian-mint":1,"midnight-espresso":1,"nordic-slate":1},darks={"obsidian-mint":1,"midnight-espresso":1,"nordic-slate":1},id=map[raw]||raw;if(!valid[id])id="paper-ledger";var exp=window.localStorage.getItem("stocksense-experience")==="studio"?"studio":"classic";var st=window.localStorage.getItem("stocksense-studio-theme")==="light"?"light":"dark";var r=document.documentElement;r.setAttribute("data-theme",id);r.setAttribute("data-experience",exp);r.setAttribute("data-studio-theme",st);r.classList.toggle("dark",exp==="studio"?st==="dark":Boolean(darks[id]));}catch(e){}})();`;
 
 function RootShell({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" data-theme="paper-ledger" suppressHydrationWarning>
+    <html lang="en" data-theme="paper-ledger" data-experience="classic" data-studio-theme="dark" suppressHydrationWarning>
       <head>
         <HeadContent />
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
@@ -140,8 +141,10 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-      {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-      <Outlet />
+        <ExperienceProvider>
+          {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
+          <Outlet />
+        </ExperienceProvider>
       </AuthProvider>
     </QueryClientProvider>
   );

@@ -84,13 +84,13 @@ export function PeersTab({ bundle, sortKey, sortDir, onSort, onSelectStock }: Pr
   const industryLabel = stock.industry ?? stock.sector;
 
   return (
-    <section>
+    <section data-studio-reveal="">
       <SectionHeader
         title={`${stock.ticker} against its peers`}
         description={`Industry: ${industryLabel}. Tap a column heading to sort or click a peer to open it. Highlighted cells are the best value across all ${totalRows} companies.`}
         meta={peers}
       />
-      <div className="surface-elevated overflow-hidden rounded-2xl border border-border bg-card">
+      <div data-studio-bento="" className="surface-elevated overflow-hidden rounded-2xl border border-border bg-card">
         <div className="overflow-x-auto">
           <Table data-testid="peer-table">
             <TableHeader className="bg-primary text-primary-foreground">
@@ -212,9 +212,9 @@ export function PeersTab({ bundle, sortKey, sortDir, onSort, onSelectStock }: Pr
         ) : null}
       </div>
 
-      <div className="mt-4 rounded-2xl border border-border bg-card p-5">
+      <div data-studio-bento="" className="mt-4 rounded-2xl border border-border bg-card p-5">
         <h3 className="text-sm font-semibold text-foreground">Peer verdict</h3>
-        <p className="mt-1.5 text-sm leading-relaxed text-foreground tabular-nums" data-testid="peer-verdict">
+        <p data-studio-prose="" className="mt-1.5 text-sm leading-relaxed text-foreground tabular-nums" data-testid="peer-verdict">
           {peerVerdict(peers.items, stock.ticker, stock.isBank)}
         </p>
         <p className="mt-2 text-xs text-muted-foreground">{PEER_VERDICT_RULE}</p>

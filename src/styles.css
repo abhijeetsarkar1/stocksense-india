@@ -9,7 +9,7 @@
 @source "../src";
 @import "tw-animate-css";
 
-@custom-variant dark (&:is(.dark *, [data-theme="obsidian-mint"] *, [data-theme="midnight-espresso"] *, [data-theme="nordic-slate"] *));
+@custom-variant dark (&:is(.dark *, [data-experience="studio"][data-studio-theme="dark"] *));
 
 /*
  * StockSense 6-Theme Token Architecture (see DESIGN.md)
@@ -27,9 +27,10 @@
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
-  /* Core 8 theme tokens exposed as utilities */
+  /* Core theme tokens exposed as utilities */
   --color-bg-canvas: var(--bg-canvas);
   --color-bg-card: var(--bg-card);
+  --color-bg-elevated: var(--bg-elevated);
   --color-text-primary: var(--text-primary);
   --color-text-secondary: var(--text-secondary);
   --color-border-subtle: var(--border-subtle);
@@ -114,6 +115,7 @@
   --foreground: var(--text-primary);
   --card: var(--bg-card);
   --card-foreground: var(--text-primary);
+  --bg-elevated: var(--panel);
   --popover: var(--bg-card);
   --popover-foreground: var(--text-primary);
   --primary: var(--accent-primary);
@@ -442,6 +444,216 @@
 
 .surface-elevated {
   box-shadow: inset 0 1px 0 0 var(--card-sheen);
+}
+
+/* ==========================================================================
+   STUDIO EXPERIENCE — Authentic Apple iPad Pro Binary Color System
+   Overrides Classic themes cleanly; Classic mode remains 100% unaffected.
+   ========================================================================== */
+
+[data-experience="studio"] {
+  --studio-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --studio-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --studio-bento-radius: 28px;
+  --studio-inner-radius: 18px;
+  --popover: var(--bg-elevated);
+  --panel: var(--bg-elevated);
+}
+
+/* Studio Dark — Apple iPad Pro Pitch Black */
+[data-experience="studio"][data-studio-theme="dark"],
+[data-experience="studio"]:not([data-studio-theme]) {
+  color-scheme: dark;
+  --bg-canvas: #000000;
+  --bg-card: #1d1d1f;
+  --bg-elevated: #2c2c2e;
+  --text-primary: #f5f5f7;
+  --text-secondary: #86868b;
+  --border-subtle: rgba(255, 255, 255, 0.12);
+  --accent-primary: #2997ff;
+  --metric-positive: #30d158;
+  --metric-negative: #ff453a;
+
+  --primary-foreground: #051322;
+  --positive-foreground: #051a0b;
+  --warning-foreground: #1d1d1f;
+  --destructive-foreground: #ffffff;
+  --panel: #2c2c2e;
+  --popover: #2c2c2e;
+  --muted: #242426;
+  --secondary: #2c2c2e;
+  --secondary-foreground: #f5f5f7;
+  --accent: #323236;
+  --accent-foreground: #f5f5f7;
+  --card-sheen: rgba(255, 255, 255, 0.06);
+
+  --positive-soft: rgba(48, 209, 88, 0.16);
+  --negative-soft: rgba(255, 69, 58, 0.16);
+  --caution: #ff9f0a;
+  --caution-soft: rgba(255, 159, 10, 0.16);
+  --warning: #ffd60a;
+  --warning-soft: rgba(255, 214, 10, 0.16);
+  --warning-border: rgba(255, 214, 10, 0.45);
+
+  --chart-1: #2997ff;
+  --chart-2: #ff9f0a;
+  --chart-3: #ff375f;
+  --chart-4: #bf5af2;
+  --chart-5: #5e5ce6;
+
+  --studio-glass-bg: rgba(0, 0, 0, 0.78);
+  --studio-glass-border: rgba(255, 255, 255, 0.12);
+}
+
+/* Studio Light — Apple iPad Pro Pure White */
+[data-experience="studio"][data-studio-theme="light"] {
+  color-scheme: light;
+  --bg-canvas: #ffffff;
+  --bg-card: #f5f5f7;
+  --bg-elevated: #ffffff;
+  --text-primary: #1d1d1f;
+  --text-secondary: #6e6e73;
+  --border-subtle: #d2d2d7;
+  --accent-primary: #0071e3;
+  --metric-positive: #248a3d;
+  --metric-negative: #d70015;
+
+  --primary-foreground: #ffffff;
+  --positive-foreground: #ffffff;
+  --warning-foreground: #ffffff;
+  --destructive-foreground: #ffffff;
+  --panel: #ffffff;
+  --popover: #ffffff;
+  --muted: #ececef;
+  --secondary: #e8e8ed;
+  --secondary-foreground: #1d1d1f;
+  --accent: #e8e8ed;
+  --accent-foreground: #1d1d1f;
+  --card-sheen: transparent;
+
+  --positive-soft: rgba(36, 138, 61, 0.12);
+  --negative-soft: rgba(215, 0, 21, 0.1);
+  --caution: #c93400;
+  --caution-soft: rgba(201, 52, 0, 0.12);
+  --warning: #b25000;
+  --warning-soft: rgba(178, 80, 0, 0.12);
+  --warning-border: rgba(178, 80, 0, 0.35);
+
+  --chart-1: #0071e3;
+  --chart-2: #b25000;
+  --chart-3: #d70015;
+  --chart-4: #8944ab;
+  --chart-5: #3634a3;
+
+  --studio-glass-bg: rgba(255, 255, 255, 0.78);
+  --studio-glass-border: #d2d2d7;
+}
+
+/* Disable native smooth-scroll when Lenis drives inertial scroll in Studio */
+html.lenis,
+html.lenis body {
+  height: auto;
+  scroll-behavior: auto;
+}
+
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+
+.lenis.lenis-stopped {
+  overflow: clip;
+}
+
+/* Frosted Translucent Glass Navigation & Sub-Navigation */
+[data-experience="studio"] [data-studio-header] {
+  background: var(--studio-glass-bg);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  border-bottom-color: transparent;
+  box-shadow: 0 0.5px 0 transparent;
+  transition:
+    background-color 220ms var(--studio-ease),
+    box-shadow 220ms var(--studio-ease);
+}
+
+[data-experience="studio"] [data-studio-header][data-scrolled="true"] {
+  box-shadow: 0 0.5px 0 var(--studio-glass-border);
+}
+
+[data-experience="studio"] [data-studio-subnav] {
+  position: sticky;
+  top: 56px;
+  z-index: 25;
+  margin-left: -1rem;
+  margin-right: -1rem;
+  padding: 0.75rem 1rem;
+  background: var(--studio-glass-bg);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  box-shadow: 0 0.5px 0 var(--studio-glass-border);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  [data-experience="studio"] [data-studio-header],
+  [data-experience="studio"] [data-studio-subnav] {
+    background: var(--bg-canvas);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* Studio Monumental Editorial Typography & 17px Readability */
+[data-experience="studio"] [data-studio-hero-title] {
+  font-family: var(--font-display);
+  font-size: clamp(2.5rem, 5.6vw, 4.5rem);
+  font-weight: 700;
+  line-height: 1.03;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+[data-experience="studio"] [data-studio-prose] {
+  font-size: 1.0625rem;
+  line-height: 1.47;
+}
+
+/* Studio 28px Concentric Bento Modules (Apple layered surfaces) */
+[data-experience="studio"] [data-studio-bento] {
+  border-radius: var(--studio-bento-radius);
+  border: 0.5px solid var(--studio-glass-border);
+  box-shadow: inset 0 1px 0 0 var(--card-sheen);
+}
+
+[data-experience="studio"] [data-studio-bento-inner] {
+  background-color: var(--bg-elevated);
+  border-radius: var(--studio-inner-radius);
+  border: 0.5px solid var(--studio-glass-border);
+}
+
+/* Studio Generous Vertical Pacing (80–112px section breathing room) */
+[data-experience="studio"] [data-studio-sections] {
+  gap: 5rem;
+}
+
+@media (min-width: 768px) {
+  [data-experience="studio"] [data-studio-sections] {
+    gap: 6.5rem;
+  }
+}
+
+/* Tactile Apple Press Physics in Studio Mode */
+[data-experience="studio"] button:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+/* Clean hidden scrollbar for the iPad Pro Horizontal Carousel */
+.studio-carousel-track {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.studio-carousel-track::-webkit-scrollbar {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

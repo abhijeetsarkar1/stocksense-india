@@ -749,7 +749,7 @@ export function PriceChart({
 
   return (
     <TooltipProvider delayDuration={150} skipDelayDuration={100}>
-      <div className="mt-7 rounded-2xl border border-border bg-panel/60 p-4 sm:p-5">
+      <div data-studio-bento-inner="" className="mt-7 rounded-2xl border border-border bg-panel/60 p-4 sm:p-5">
         {/* Row 1: Title, Active Chart Guide, Return Pill, Interval + Timeframe Selector */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 text-xs">

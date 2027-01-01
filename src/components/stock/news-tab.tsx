@@ -29,8 +29,8 @@ export function NewsTab({ bundle }: { bundle: StockBundle }) {
   const bearPct = summary.total ? (summary.bearish / summary.total) * 100 : 0;
 
   return (
-    <div className="space-y-10">
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+    <div data-studio-sections="" className="flex flex-col gap-10">
+      <div data-studio-reveal="" className="grid gap-8 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <section>
           <SectionHeader
             title="Company news & exchange updates"
@@ -110,7 +110,7 @@ export function NewsTab({ bundle }: { bundle: StockBundle }) {
         </section>
       </div>
 
-      <section>
+      <section data-studio-reveal="">
         <SectionHeader
           title="Brokerage calls, credit ratings & target prices"
           description={`Upside is measured against current price ${inr(stock.price)}; calls older than ${STALE_CALL_DAYS} days are flagged.`}
@@ -121,6 +121,7 @@ export function NewsTab({ bundle }: { bundle: StockBundle }) {
         {summary.total > 0 ? (
           <div
             data-testid="broker-consensus"
+            data-studio-bento=""
             className="surface-elevated mb-4 grid gap-4 rounded-2xl border border-border bg-card p-5 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]"
           >
             <div>
@@ -204,7 +205,7 @@ export function NewsTab({ bundle }: { bundle: StockBundle }) {
           </div>
         ) : null}
 
-        <div className="overflow-hidden rounded-2xl border border-border bg-card">
+        <div data-studio-bento="" className="overflow-hidden rounded-2xl border border-border bg-card">
           <div className="overflow-x-auto">
             <Table data-testid="broker-table">
               <TableHeader className="bg-primary text-primary-foreground">

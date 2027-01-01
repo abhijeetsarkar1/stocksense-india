@@ -54,7 +54,10 @@ export function StockSummary({
   const figures: MetricKey[] = ["roe", stock.isBank ? "roa" : "roce", "pe"];
 
   return (
-    <section className="surface-elevated mt-6 rounded-2xl border border-border bg-surface p-5 text-ink sm:p-7">
+    <section
+      data-studio-bento=""
+      className="surface-elevated mt-6 rounded-2xl border border-border bg-surface p-5 text-ink sm:p-7"
+    >
       <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs text-ink-secondary">
@@ -76,7 +79,10 @@ export function StockSummary({
               </span>
             )}
           </div>
-          <h1 className="mt-2 font-display text-balance text-3xl font-extrabold leading-[1.08] tracking-[-0.03em] text-ink sm:text-4xl md:text-[46px]">
+          <h1
+            data-studio-hero-title=""
+            className="mt-2 font-display text-balance text-3xl font-extrabold leading-[1.08] tracking-[-0.03em] text-ink sm:text-4xl md:text-[46px]"
+          >
             {stock.name}
           </h1>
         </div>
